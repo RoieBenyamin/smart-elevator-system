@@ -2,111 +2,84 @@
 
 End-to-End Smart Elevator Allocation System built for **Introduction to Software Engineering (OOP/OOD — Assignment 3, Ariel University)** by **Ilay** and **Roie**.
 
-The system implements a strict shared class contract (`CONTRACT.md`), deterministic traffic generation, an exact continuous-kinematics discrete-event simulator, real-time online destination-dispatch allocation algorithms (FCFS, SCAN, Smart Destination Dispatch), an ESP32 WiFi microcontroller bridge & C++ firmware, and an interactive 60 FPS Web Visualization GUI with synchronized Algorithm Race mode.
+The system integrates a strict class-shared JSON/CSV contract (`CONTRACT.md`), deterministic traffic generation, an exact linear-kinematics discrete-event simulator, real-time online Destination Dispatch optimization (**Minimum Marginal Cost Insertion** benchmarked against **FCFS** and **SCAN**), an **ESP32 C++ WiFi microcontroller** allocator & loopback bridge, and a **60 FPS interactive Web GUI** featuring synchronized **Algorithm Race** mode.
 
 ---
 
-## Core Objectives & Contract Alignment
+## 12-Point Assignment Deliverables Map
 
-- **Optimization Objective**: Minimize passenger **Total Journey Time** (`DROPOFF - ASSIGN`), decomposed into Waiting Time (`PICKUP - ASSIGN`) and Ride Time (`DROPOFF - PICKUP`).
-- **Strict Shared Contract**: 100% compliance with [contracts/CONTRACT.md](contracts/CONTRACT.md) and [contracts/elevator-contract.schema.json](contracts/elevator-contract.schema.json) (Draft 2020-12, `additionalProperties: false` everywhere) plus all **8 Section-13 semantic rules**.
-- **Locked-Down Contract Semantics**:
-  1. **Full-Elevator Re-Request (Section 9)**: When an assigned elevator arrives at capacity (`max_persons` or `max_weight_kg`), the passenger emits a new request with a deterministic retry ID (`<base_id>_retry<n>`, e.g. `R1_retry1`) protected by a configurable max-retry guard.
-  2. **`output.csv` Event Timestamps (Section 12)**: `PICKUP` and `DROPOFF` are recorded at the exact moment doors finish opening (`door_open_s`), so all passengers served at the same stop share `(elevator_id, floor, time_s)`.
-  3. **`ElevatorState.floor` (Section 8)**: Strictly an integer (`int`) reporting the last passed floor while moving; continuous sub-floor interpolation belongs strictly to the Web GUI layer.
-  4. **Strict Payload Hygiene**: Zero extra JSON keys anywhere in configs, requests, responses, state updates, or CSV outputs.
-
----
-
-## Project Structure
-
-```text
-smart-elevator-system/
-├── contracts/
-│   ├── CONTRACT.md                      # Canonical class contract specification
-│   ├── elevator-contract.schema.json    # JSON Schema (Draft 2020-12)
-│   └── examples/
-│       └── example.config.json          # Verified Ariel Tower reference configuration
-├── docs/                                # Formal design, testing & benchmark documentation
-│   ├── OPTIMIZATION_PROBLEM.md          # Mathematical problem formulation
-│   ├── HLD.md                           # High-Level Design & Mermaid diagrams
-│   ├── LLD.md                           # Low-Level Design & class diagrams
-│   ├── TESTING.md                       # Dedicated Testing Strategy & test matrices
-│   └── RESULTS.md                       # Empirical benchmarks & conclusions (Issue #11)
-├── firmware/                            # ESP32 C++ PlatformIO firmware (Issue #9)
-│   ├── include/
-│   └── src/
-├── src/
-│   ├── constants.py                     # All named system constants (zero magic numbers)
-│   ├── models/                          # Domain data models matching CONTRACT.md $defs
-│   ├── validation/                      # JSON Schema + all 8 Section-13 semantic validators
-│   ├── physics/                         # Exact trapezoidal/triangular kinematics engine
-│   ├── generator/                       # Deterministic seeded requests.csv generator
-│   ├── simulator/                       # Discrete-event elevator simulation engine
-│   ├── algorithms/                      # Strategy Pattern: FCFS, SCAN, Smart DD
-│   ├── esp32/                           # WiFi HTTP/JSON remote allocator & loopback mock
-│   └── web/                             # FastAPI backend + 60 FPS Canvas/SVG Web GUI
-├── tests/
-│   ├── conftest.py                      # Shared fixtures & contract loaders
-│   ├── unit/                            # Isolated unit & schema validation tests
-│   ├── integration/                     # Cross-module simulator & protocol tests
-│   └── e2e/                             # CLI, Web API & end-to-end verification tests
-├── pyproject.toml                       # Project metadata & pytest configuration
-├── requirements.txt                     # Python dependencies
-└── README.md
-```
+| # | Official Assignment Requirement (`I2SE_Exe3.docx`) | Delivered Artifact(s) |
+|---|---|---|
+| 1 | Clean, well-structured Git repository | Full modular repo, Conventional Commits, `git ilay` / `git roie` attribution, milestone tags `v0.1.0`–`v1.0.0-final` |
+| 2 | Formal definition of the online optimization problem | [docs/OPTIMIZATION_PROBLEM.md](docs/OPTIMIZATION_PROBLEM.md) |
+| 3 | High-Level Design (Simulator + Web GUI + ESP32) | [docs/HLD.md](docs/HLD.md) (with 3 Mermaid architecture & sequence diagrams) |
+| 4 | Low-Level Design (classes, methods, parameters, diagrams) | [docs/LLD.md](docs/LLD.md) (with 3 Mermaid class diagrams & car state machine) |
+| 5 | Real-time online Destination Dispatch algorithm vs. baselines | [src/algorithms/smart_dd.py](src/algorithms/smart_dd.py), [fcfs.py](src/algorithms/fcfs.py), [scan.py](src/algorithms/scan.py) |
+| 6 | Class-agreed JSON simulation parameters & strict validation | [contracts/CONTRACT.md](contracts/CONTRACT.md), [elevator-contract.schema.json](contracts/elevator-contract.schema.json), [src/validation/contract_validator.py](src/validation/contract_validator.py) |
+| 7 | Time-based `requests.csv` & deterministic auto-generator | [src/generator/request_generator.py](src/generator/request_generator.py) (`python main.py generate`) |
+| 8 | Complete discrete-event Simulator + 60 FPS animated Web GUI | [src/simulator/engine.py](src/simulator/engine.py), [src/web/app.py](src/web/app.py), [src/web/static/](src/web/static/) (`python main.py web`) |
+| 9 | Dedicated standalone Testing Strategy + full pytest suite | [docs/TESTING.md](docs/TESTING.md) + `tests/` (**84/84 passing, 0 warnings**) |
+| 10 | Exact `output.csv` (`ASSIGN`, `PICKUP`, `DROPOFF` at door-open) | [src/simulator/metrics_collector.py](src/simulator/metrics_collector.py) |
+| 11 | Real Smart DD algorithm on ESP32 + WiFi HTTP bridge & mock | [firmware/](firmware/), [firmware/README.md](firmware/README.md), [src/esp32/](src/esp32/) (`python main.py esp32-mock`) |
+| 12 | Empirical benchmarks, comparative analysis & conclusions | [docs/RESULTS.md](docs/RESULTS.md), [src/simulator/benchmark.py](src/simulator/benchmark.py) (`python main.py benchmark`) |
 
 ---
 
-## Setup & Installation
+## Headline Empirical Results (180 Simulations — 3 Buildings × 4 Profiles × 5 Seeds)
 
-### Prerequisites
-- **Python 3.11+** (tested on Python 3.15)
-- **Git** with local author aliases (`git ilay` / `git roie`)
-- *(Optional, for hardware milestone)* **PlatformIO** for building and flashing `firmware/` onto an ESP32 board
+Measured by the primary objective **Average Total Journey Time (`DROPOFF - ASSIGN`)**:
 
-### Install Dependencies
+| Building | FCFS (s) | SCAN (s) | Smart DD (s) | Smart DD vs. FCFS | Smart DD vs. SCAN |
+|---|---:|---:|---:|---:|---:|
+| **Destination Dispatch Tower (4 Cars)** | 91.22 | 82.67 | **71.53** | **+21.6% faster** | **+13.5% faster** |
+| **Skyline Express Tower (3 Zoned Cars)** | 108.95 | 105.37 | **100.79** | **+7.5% faster** | **+4.3% faster** |
+| **Ariel Tower (`example.config.json`)** | 157.49 | 157.27 | **155.07** | **+1.5% faster** | **+1.4% faster** |
+| **Overall Macro-Average (12 Scenarios)** | **119.22** | **115.10** | **109.13** | **+8.5% faster** | **+5.2% faster** |
+
+See [docs/RESULTS.md](docs/RESULTS.md) for the complete 12-scenario breakdown, Wait vs. Ride trade-off analysis, P95 tail latency tables, and Mermaid chart.
+
+---
+
+## Quick Start & CLI Reference
+
+### 1. Install Dependencies
 ```bash
-# Optional: create and activate a virtual environment
-python -m venv .venv
-# Windows (PowerShell): .venv\Scripts\Activate.ps1
-# Windows (Git Bash):   source .venv/Scripts/activate
-
+# Python 3.11+ required
 pip install -r requirements.txt
 ```
 
-### Generate Deterministic Requests (`requests.csv`)
+### 2. Launch the Interactive 60 FPS Web GUI & Algorithm Race
 ```bash
+python main.py web --host 127.0.0.1 --port 8000
+# Open http://127.0.0.1:8000 in your browser
+```
+- Upload custom `config.json` / `requests.csv` or pick from 3 built-in validated buildings.
+- Generate deterministic traffic live across all 4 profiles (`morning_up_peak`, `evening_down_peak`, `mixed`, `stress_test`).
+- Watch **Single Simulation** with kinematic car easing, animated sliding doors, passenger destination badges, live KPIs, and step-by-step event log — or click **Run 3-Way Algorithm Race** to watch **FCFS vs. SCAN vs. Smart DD** race side-by-side!
+- Download exact `CONTRACT.md` Section-12 `output.csv`.
+
+### 3. Command-Line Interface (`main.py`)
+```bash
+# Generate deterministic requests.csv
 python main.py generate \
   --config contracts/examples/example.config.json \
   --output output/requests.csv \
-  --count 100 \
-  --duration 600 \
-  --profile morning_up_peak
-```
+  --count 100 --duration 600 --profile morning_up_peak
 
-### Run the Discrete-Event Simulator (`output.csv`)
-```bash
+# Simulate with Smart Destination Dispatch (or --algorithm fcfs | scan)
 python main.py simulate \
   --config contracts/examples/example.config.json \
   --requests output/requests.csv \
   --output output/output.csv \
   --algorithm smart_dd
-```
 
-### Launch the Interactive 60 FPS Web GUI & Algorithm Race
-```bash
-python main.py web
-# Open http://127.0.0.1:8000 in your browser
-```
+# Run the complete 180-simulation empirical benchmark suite
+python main.py benchmark
 
-### Run with ESP32 Hardware or Local Mock/Loopback Server
-See [firmware/README.md](firmware/README.md) for PlatformIO/Arduino flashing instructions. To test the complete WiFi HTTP/JSON protocol locally without physical hardware:
-```bash
-# Terminal 1: Start local ESP32 loopback server
+# Run local ESP32 Mock/Loopback HTTP server (for PC-only hardware protocol testing)
 python main.py esp32-mock --host 127.0.0.1 --port 8081
 
-# Terminal 2: Run CLI simulation (or select ESP32 mode in Web GUI)
+# Run simulator delegating real-time allocation over WiFi HTTP to ESP32 (or local mock)
 python main.py simulate \
   --config contracts/examples/example.config.json \
   --requests output/requests.csv \
@@ -115,37 +88,66 @@ python main.py simulate \
   --esp32-url http://127.0.0.1:8081
 ```
 
-### Run Tests
+### 4. Run Automated Tests
 ```bash
 pytest -v
 ```
 
 ---
 
-## Git Collaboration Workflow
+## Project Architecture & Directory Structure
 
-This repository follows a clean trunk/develop branching model with **Conventional Commits** and explicit author attribution:
-
-1. Always branch from `develop` using descriptive branch names (`docs/...`, `feat/...`, `test/...`).
-2. Switch author identity before committing using local aliases:
-   - `git ilay` — Ilay's issues (`#1`, `#3`, `#5`, `#8`, `#10`)
-   - `git roie` — Roie's issues (`#2`, `#4`, `#6`, `#7`, `#9`, `#11`)
-3. Reference the GitHub Issue in every commit message (e.g., `chore(setup): initialize repo structure, contract schema and constants (#1)`).
-4. Tag milestones upon merging into `develop` (`v0.1.0-design`, `v0.2.0-core-sim`, `v0.3.0-algorithms`, `v0.4.0-web-gui`, `v0.5.0-esp32`, `v1.0.0`).
+```text
+smart-elevator-system/
+├── main.py                              # Unified CLI (generate, simulate, benchmark, web, esp32-mock)
+├── pyproject.toml                       # PEP 621 project metadata & pytest configuration
+├── requirements.txt                     # Runtime & test dependencies
+├── contracts/
+│   ├── CONTRACT.md                      # Canonical class JSON/CSV contract specification
+│   ├── elevator-contract.schema.json    # Draft 2020-12 JSON Schema (additionalProperties: false)
+│   └── examples/example.config.json     # Verified Ariel Tower reference config
+├── docs/
+│   ├── OPTIMIZATION_PROBLEM.md          # Formal online Destination Dispatch problem definition
+│   ├── HLD.md                           # High-Level Design & Mermaid architecture diagrams
+│   ├── LLD.md                           # Low-Level Design, class diagrams & car state machine
+│   ├── TESTING.md                       # Standalone Testing Strategy & 84-test traceability matrix
+│   └── RESULTS.md                       # Multi-seed empirical benchmarks & engineering conclusions
+├── firmware/                            # ESP32 C++ PlatformIO/Arduino Smart DD firmware
+│   ├── platformio.ini                   # ESP32 build & ArduinoJson dependency config
+│   ├── README.md                        # Plug-and-play flashing, WiFi IP & BLE extension guide
+│   ├── include/                         # config.h, models.h, kinematics.h, smart_dd.h
+│   └── src/                             # smart_dd.cpp, main.cpp (REST server + Serial self-test)
+├── src/
+│   ├── constants.py                     # Centralized named constants (zero magic numbers)
+│   ├── models/                          # Domain dataclasses & shared validated presets
+│   ├── validation/                      # Draft 2020-12 Schema + all 8 Section-13 rules & CSV validator
+│   ├── physics/                         # Exact trapezoidal/triangular KinematicsEngine
+│   ├── generator/                       # Seeded deterministic RequestGenerator & 4 traffic profiles
+│   ├── simulator/                       # Discrete-event SimulationEngine, ElevatorCar, Metrics & BenchmarkRunner
+│   ├── algorithms/                      # Strategy Pattern: FCFS, SCAN, Smart DD & AlgorithmFactory
+│   ├── esp32/                           # ESP32Protocol, ESP32RemoteAlgorithm & RunningESP32MockServer
+│   └── web/                             # FastAPI backend + 60 FPS Canvas/SVG Web GUI & Race UI
+└── tests/
+    ├── unit/                            # Models, validation, kinematics, generator, allocators, docs, AST audit
+    ├── integration/                     # Simulator, baselines, Smart DD superiority, edge cases & stress
+    └── e2e/                             # FastAPI Web API, CLI benchmark & live ESP32 HTTP loopback
+```
 
 ---
 
 ## Documentation Index
 
 - [contracts/CONTRACT.md](contracts/CONTRACT.md) — Shared class JSON & CSV contract specification
-- [docs/OPTIMIZATION_PROBLEM.md](docs/OPTIMIZATION_PROBLEM.md) — Formal online Destination Dispatch optimization problem & kinematic dynamics
-- [docs/HLD.md](docs/HLD.md) — High-Level Design (Simulator, Web GUI, and ESP32 WiFi architecture)
+- [docs/OPTIMIZATION_PROBLEM.md](docs/OPTIMIZATION_PROBLEM.md) — Formal online Destination Dispatch problem & kinematic dynamics
+- [docs/HLD.md](docs/HLD.md) — High-Level Design (Simulator, Web GUI & ESP32 WiFi architecture)
 - [docs/LLD.md](docs/LLD.md) — Low-Level Design (Class diagrams, state machine, public APIs & invariants)
 - [docs/TESTING.md](docs/TESTING.md) — Standalone Testing Strategy & traceability matrix
+- [docs/RESULTS.md](docs/RESULTS.md) — Multi-seed empirical benchmarks & conclusions
+- [firmware/README.md](firmware/README.md) — ESP32 firmware build, flashing & WiFi/BLE connection guide
 
 ---
 
-## Roadmap & Milestones
+## Completed Milestones & Team Ownership
 
 | Issue | Owner | Scope | Status |
 |---|---|---|---|
@@ -158,5 +160,5 @@ This repository follows a clean trunk/develop branching model with **Conventiona
 | `#7` | Roie | Smart Destination Dispatch (Marginal Cost Insertion) | Done |
 | `#8` | Ilay | 60 FPS Web GUI + synchronized Algorithm Race mode | Done |
 | `#9` | Roie | ESP32 C++ firmware & WiFi HTTP/JSON bridge + mock server | Done |
-| `#10` | Ilay | Finalize `docs/TESTING.md` & full pytest suite | Planned |
-| `#11` | Roie | Benchmarks, `docs/RESULTS.md` & final polish | Planned |
+| `#10` | Ilay | Finalize standalone `docs/TESTING.md` & full pytest suite | Done |
+| `#11` | Roie | Benchmarks, `docs/RESULTS.md` & final README polish (`v1.0.0-final`) | Done |

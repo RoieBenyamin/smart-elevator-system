@@ -260,3 +260,11 @@ RACE_DEFAULT_ALGORITHMS: Final[tuple[str, ...]] = (
     ALGO_SCAN,
     ALGO_SMART_DD,
 )
+
+# ==============================================================================
+# Reproducible Benchmark Suite Defaults (Issue #11)
+# ==============================================================================
+BENCHMARK_DEFAULT_SEEDS: Final[tuple[int, ...]] = (1, 7, 42, 100, 2026)
+BENCHMARK_DEFAULT_REQUEST_COUNT: Final[int] = 80
+BENCHMARK_DEFAULT_DURATION_S: Final[float] = 240.0
+PERCENTAGE_SCALE: Final[float] = 100.0
