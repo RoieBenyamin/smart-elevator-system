@@ -14,6 +14,7 @@ from src.constants import (
     ADJACENT_DESTINATION_BONUS_S,
     ADJACENT_FLOOR_SPAN,
     ALGO_SMART_DD,
+    ALGO_SMART_DD_PURE,
     BUILDING_TYPE_OFFICE,
     CAPACITY_OVERFLOW_PENALTY_S,
     DEFAULT_PASSENGER_WEIGHT_KG,
@@ -21,10 +22,11 @@ from src.constants import (
     DIRECTION_IDLE,
     DIRECTION_UP,
     FLOAT_TOLERANCE,
-    IDLE_LOBBY_BIAS_WEIGHT,
+    IDLE_LOBBY_BIAS_S,
     INFINITE_COST,
     MARGINAL_DELAY_WEIGHT,
     MAX_ROLLOUT_ITERATIONS,
+    NON_OFFICE_LOBBY_BIAS_FACTOR,
     SHARED_DESTINATION_BONUS_S,
     SINGLE_PERSON_STEP,
     ZERO_FLOAT,
@@ -96,21 +98,23 @@ class SmartDestinationDispatchAlgorithm(AllocationAlgorithm):
         + (capacity overflow penalty, destination grouping synergy & metadata idle bias).
 
     Input:
-        None.
+        use_heuristic_adjustments (bool): If False, the cost is the pure marginal
+            cost (no grouping bonus, zone weight or lobby bias). Used for ablation.
     Output:
         SmartDestinationDispatchAlgorithm: Online Destination Dispatch strategy instance.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, use_heuristic_adjustments: bool = True) -> None:
         """
         Initialize SmartDestinationDispatchAlgorithm with empty exclusivity cache.
 
         Input:
-            None.
+            use_heuristic_adjustments (bool): Enable the heuristic cost adjustments.
         Output:
             None.
         """
         super().__init__()
+        self._use_heuristic_adjustments: bool = use_heuristic_adjustments
         self._exclusive_floor_counts: dict[str, int] = {}
         self._lobby_floor: Optional[int] = None
         self._building_type: Optional[str] = None
@@ -123,9 +127,9 @@ class SmartDestinationDispatchAlgorithm(AllocationAlgorithm):
         Input:
             None.
         Output:
-            str: Constant ALGO_SMART_DD ('smart_dd').
+            str: 'smart_dd', or 'smart_dd_pure' when heuristics are disabled.
         """
-        return ALGO_SMART_DD
+        return ALGO_SMART_DD if self._use_heuristic_adjustments else ALGO_SMART_DD_PURE
 
     def initialize(self, config: SimulationConfig) -> None:
         """
@@ -423,12 +427,12 @@ class SmartDestinationDispatchAlgorithm(AllocationAlgorithm):
             and shadow.current_floor == self._lobby_floor
             and eligible_count >= MIN_MULTI_CANDIDATE_COUNT
         ):
-            weight = (
-                IDLE_LOBBY_BIAS_WEIGHT
+            bias_s = (
+                IDLE_LOBBY_BIAS_S
                 if self._building_type == BUILDING_TYPE_OFFICE
-                else IDLE_LOBBY_BIAS_WEIGHT * ZONE_EXCLUSIVITY_WEIGHT_S
+                else IDLE_LOBBY_BIAS_S * NON_OFFICE_LOBBY_BIAS_FACTOR
             )
-            adjustment += weight
+            adjustment += bias_s
 
         return adjustment
 
@@ -486,10 +490,14 @@ class SmartDestinationDispatchAlgorithm(AllocationAlgorithm):
         overflow_penalty_s = (
             candidate.overflow_count * CAPACITY_OVERFLOW_PENALTY_S
         )
-        synergy_and_meta_s = self._compute_metadata_and_synergy_adjustment(
-            shadow=shadow,
-            request=request,
-            eligible_count=eligible_count,
+        synergy_and_meta_s = (
+            self._compute_metadata_and_synergy_adjustment(
+                shadow=shadow,
+                request=request,
+                eligible_count=eligible_count,
+            )
+            if self._use_heuristic_adjustments
+            else ZERO_FLOAT
         )
 
         total_cost = (

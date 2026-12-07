@@ -38,7 +38,8 @@ constexpr float SHARED_DESTINATION_BONUS_S = 1.5f;
 constexpr float ADJACENT_DESTINATION_BONUS_S = 0.75f;
 constexpr int ADJACENT_FLOOR_SPAN = 1;
 constexpr float ZONE_EXCLUSIVITY_WEIGHT_S = 0.25f;
-constexpr float IDLE_LOBBY_BIAS_WEIGHT = 0.5f;
+constexpr float IDLE_LOBBY_BIAS_S = 0.5f;
+constexpr float NON_OFFICE_LOBBY_BIAS_FACTOR = 0.25f;
 constexpr float INFINITE_COST = 1e18f;
 constexpr int MAX_ROLLOUT_ITERATIONS = 200;
 

@@ -2,7 +2,7 @@
 
 End-to-End Smart Elevator Allocation System built for **Introduction to Software Engineering (OOP/OOD — Assignment 3, Ariel University)** by **Ilay** and **Roie**.
 
-The system integrates a strict class-shared JSON/CSV contract (`CONTRACT.md`), deterministic traffic generation, an exact linear-kinematics discrete-event simulator, real-time online Destination Dispatch optimization (**Minimum Marginal Cost Insertion** benchmarked against **FCFS** and **SCAN**), an **ESP32 C++ WiFi microcontroller** allocator & loopback bridge, and a **60 FPS interactive Web GUI** featuring synchronized **Algorithm Race** mode.
+The project contains: the class JSON/CSV contract with a validator, a seeded request generator, a discrete-event simulator with trapezoidal/triangular motion, three allocation algorithms (FCFS, SCAN and Smart Destination Dispatch, a minimum marginal cost insertion method), a Web GUI with a side-by-side algorithm race, and an HTTP bridge with C++ firmware for an ESP32.
 
 ---
 
@@ -10,33 +10,40 @@ The system integrates a strict class-shared JSON/CSV contract (`CONTRACT.md`), d
 
 | # | Official Assignment Requirement (`I2SE_Exe3.docx`) | Delivered Artifact(s) |
 |---|---|---|
-| 1 | Clean, well-structured Git repository | Full modular repository, Conventional Commits, feature branching, and milestone release tags `v0.1.0-design`–`v1.0.0-final` |
+| 1 | Clean, well-structured Git repository | Modular repository, Conventional Commits, feature branches, release tags `v0.1.0-design`–`v1.0.0-final`, CI on every push ([.github/workflows/tests.yml](.github/workflows/tests.yml)) |
 | 2 | Formal definition of the online optimization problem | [docs/OPTIMIZATION_PROBLEM.md](docs/OPTIMIZATION_PROBLEM.md) |
-| 3 | High-Level Design (Simulator + Web GUI + ESP32) | [docs/HLD.md](docs/HLD.md) (with 3 Mermaid architecture & sequence diagrams) |
+| 3 | High-Level Design (Simulator + Web GUI + ESP32) | [docs/HLD.md](docs/HLD.md) (Mermaid architecture & sequence diagrams) |
 | 4 | Low-Level Design (classes, methods, parameters, diagrams) | [docs/LLD.md](docs/LLD.md) (with 3 Mermaid class diagrams & car state machine) |
 | 5 | Real-time online Destination Dispatch algorithm vs. baselines | [src/algorithms/smart_dd.py](src/algorithms/smart_dd.py), [fcfs.py](src/algorithms/fcfs.py), [scan.py](src/algorithms/scan.py) |
 | 6 | Class-agreed JSON simulation parameters & strict validation | [contracts/CONTRACT.md](contracts/CONTRACT.md), [elevator-contract.schema.json](contracts/elevator-contract.schema.json), [src/validation/contract_validator.py](src/validation/contract_validator.py) |
 | 7 | Time-based `requests.csv` & deterministic auto-generator | [src/generator/request_generator.py](src/generator/request_generator.py) (`python main.py generate`) |
-| 8 | Complete discrete-event Simulator + 60 FPS animated Web GUI | [src/simulator/engine.py](src/simulator/engine.py), [src/web/app.py](src/web/app.py), [src/web/static/](src/web/static/) (`python main.py web`) |
-| 9 | Dedicated standalone Testing Strategy + full pytest suite | [docs/TESTING.md](docs/TESTING.md) + `tests/` (**84/84 passing, 0 warnings**) |
-| 10 | Exact `output.csv` (`ASSIGN`, `PICKUP`, `DROPOFF` at door-open) | [src/simulator/metrics_collector.py](src/simulator/metrics_collector.py) |
-| 11 | Real Smart DD algorithm on ESP32 + WiFi HTTP bridge & mock | [firmware/](firmware/), [firmware/README.md](firmware/README.md), [src/esp32/](src/esp32/) (`python main.py esp32-mock`) |
+| 8 | Discrete-event simulator + animated Web GUI | [src/simulator/engine.py](src/simulator/engine.py), [src/web/app.py](src/web/app.py), [src/web/static/](src/web/static/) (`python main.py web`) |
+| 9 | Dedicated standalone Testing Strategy + full pytest suite | [docs/TESTING.md](docs/TESTING.md) + `tests/` (87 tests, 93% line coverage of `src/`) |
+| 10 | `output.csv` (`ASSIGN`, `PICKUP`, `DROPOFF` at door-open) | [src/simulator/metrics_collector.py](src/simulator/metrics_collector.py) |
+| 11 | Smart DD in C++ for ESP32 + WiFi HTTP bridge & mock (firmware not verified on hardware, see below) | [firmware/](firmware/), [firmware/README.md](firmware/README.md), [src/esp32/](src/esp32/) (`python main.py esp32-mock`) |
 | 12 | Empirical benchmarks, comparative analysis & conclusions | [docs/RESULTS.md](docs/RESULTS.md), [src/simulator/benchmark.py](src/simulator/benchmark.py) (`python main.py benchmark`) |
 
 ---
 
-## Headline Empirical Results (180 Simulations — 3 Buildings × 4 Profiles × 5 Seeds)
+## Results Summary
 
-Measured by the primary objective **Average End-to-End Total Journey Time (`DROPOFF - ASSIGN`)**:
+Mean total journey time per passenger (`DROPOFF - ASSIGN`, including any full-car retries), 80 requests over 720 s, mean over 4 traffic profiles and 20 seeds. Negative change = Smart DD is faster.
 
-| Building | FCFS (s) | SCAN (s) | Smart DD (s) | Smart DD vs. FCFS | Smart DD vs. SCAN |
-|---|---:|---:|---:|---:|---:|
-| **Destination Dispatch Tower (4 Cars)** | 87.21 | 82.23 | **67.64** | **+22.4% faster** | **+17.7% faster** |
-| **Skyline Express Tower (3 Zoned Cars)** | 109.59 | 106.57 | **100.61** | **+8.2% faster** | **+5.6% faster** |
-| **Ariel Tower (`example.config.json`)** | 177.50 | 184.11 | **175.68** | **+1.0% faster** | **+4.6% faster** |
-| **Overall Macro-Average (12 Scenarios)** | **124.76** | **124.30** | **114.64** | **+8.1% faster** | **+7.8% faster** |
+| Building | FCFS (s) | SCAN (s) | Smart DD (s) | Δ vs FCFS | Δ vs SCAN | Seeds won vs FCFS |
+|---|---:|---:|---:|---:|---:|---:|
+| Destination Dispatch Tower (4 cars) | 40.8 | 43.5 | **36.5** | -10.5% | -16.1% | 79/80 |
+| Skyline Express Tower (3 zoned cars) | 55.5 | 57.5 | **52.8** | -4.9% | -8.2% | 67/80 |
+| Ariel Tower (`example.config.json`) | 107.8 | 113.9 | **105.8** | -1.9% | -7.2% | 37/80 |
 
-See [docs/RESULTS.md](docs/RESULTS.md) for the complete 12-scenario breakdown, Wait vs. Ride trade-off analysis, P95 tail latency tables, and Mermaid chart.
+- With several cars that can serve the same trips, Smart DD is better in almost every seed; the gain comes mostly from shorter rides.
+- In Ariel Tower most trips can only use `E1`, so there is little to choose, and Smart DD is **not** reliably better than FCFS (it wins 37 of 80 runs).
+- Turning off the hand-tuned heuristic bonuses changes the result by less than 1 s: the gain comes from the marginal-cost calculation itself.
+
+Full tables (both load levels, ± std, waiting/ride/P95, ablation, limitations): [docs/RESULTS.md](docs/RESULTS.md).
+
+### What has not been verified
+- **ESP32 hardware.** The firmware in [firmware/](firmware/) has not been run on a board as part of this submission, and it is not compiled by the tests. The loopback tests use a Python mock server that runs the Python algorithm, so they check the HTTP/JSON protocol and the adapter, not the C++ code.
+- Simulator simplifications (fixed 75 kg passengers, no door reopening, and others) are listed in [docs/OPTIMIZATION_PROBLEM.md, section 6](docs/OPTIMIZATION_PROBLEM.md#6-modeling-assumptions-and-limitations).
 
 ---
 
@@ -88,15 +95,15 @@ python -m pip install -r requirements.txt
 
 All commands below assume the `.venv` virtual environment is active.
 
-### Option 1: Interactive 60 FPS Web GUI (Recommended)
+### Option 1: Web GUI (Recommended)
 ```bash
 python main.py web --host 127.0.0.1 --port 8000
 ```
 Open **http://127.0.0.1:8000** in your browser *(press `Ctrl+C` in the terminal to stop the server)*:
-- **Single Simulation**: Select from 3 validated preset buildings (or upload custom `config.json` / `requests.csv`), pick an algorithm (`smart_dd`, `scan`, `fcfs`, or `esp32`), and watch 60 FPS kinematic car animation with sliding doors, destination badges, live load meters, and step-by-step event logs.
+- **Single Simulation**: Select from 3 validated preset buildings (or upload custom `config.json` / `requests.csv`), pick an algorithm (`smart_dd`, `scan`, `fcfs`, or `esp32`), and watch the animated cars with sliding doors, destination badges, live load meters, and step-by-step event logs.
 - **3-Way Algorithm Race**: Click **Run 3-Way Algorithm Race** to watch **FCFS vs. SCAN vs. Smart Destination Dispatch** race side-by-side on identical requests with a live KPI leaderboard.
 - **Live Traffic Generator**: Generate deterministic workloads across any traffic profile (`morning_up_peak`, `evening_down_peak`, `mixed`, `stress_test`) with configurable count, duration, and seed.
-- **Contract CSV Export**: Download exact `CONTRACT.md`-compliant `requests.csv` and Section-12 `output.csv` files directly from the UI.
+- **Contract CSV Export**: Download `CONTRACT.md`-compliant `requests.csv` and Section-12 `output.csv` files directly from the UI.
 
 ### Option 2: Command-Line Interface (CLI)
 
@@ -112,11 +119,11 @@ python main.py simulate --config contracts/examples/example.config.json --reques
 ```
 Valid `--algorithm` values: `smart_dd` *(default)*, `scan`, `fcfs`, `esp32`.
 
-**Step 3 — Run the full 180-simulation empirical benchmark suite:**
+**Step 3 — Run the benchmark (3 buildings × 4 profiles × 20 seeds × 4 algorithms):**
 ```bash
 python main.py benchmark
 ```
-Optional flags: `--count 80`, `--duration 240`, `--seeds 1,7,42,100,2026`, `--markdown-out output/benchmarks.md`.
+Defaults: `--count 80 --duration 720` (moderate load) and seeds `1..20`. Use `--duration 240` for the peak-load run, `--seeds 1,2,3` for a quick run, and `--markdown-out output/benchmarks.md` to save the tables.
 
 > **CLI Help Tip:** Run `python main.py --help` or `python main.py <command> --help` to inspect every flag and default value.
 
@@ -139,9 +146,14 @@ python main.py simulate --config contracts/examples/example.config.json --reques
 
 ### Option 4: Automated Test Suite
 
-Run the full 84-test suite:
+Run the full test suite (87 tests):
 ```bash
 python -m pytest -v
+```
+
+With coverage:
+```bash
+python -m pytest --cov=src
 ```
 
 Run targeted test layers:
@@ -157,6 +169,7 @@ python -m pytest tests/e2e -v
 
 ```text
 smart-elevator-system/
+├── .github/workflows/tests.yml          # CI: pytest + coverage on Python 3.11 / 3.12
 ├── main.py                              # Unified CLI (generate, simulate, benchmark, web, esp32-mock)
 ├── pyproject.toml                       # PEP 621 project metadata & pytest configuration
 ├── requirements.txt                     # Runtime & test dependencies
@@ -168,23 +181,23 @@ smart-elevator-system/
 │   ├── OPTIMIZATION_PROBLEM.md          # Formal online Destination Dispatch problem definition
 │   ├── HLD.md                           # High-Level Design & Mermaid architecture diagrams
 │   ├── LLD.md                           # Low-Level Design, class diagrams & car state machine
-│   ├── TESTING.md                       # Standalone Testing Strategy & 84-test traceability matrix
-│   └── RESULTS.md                       # Multi-seed empirical benchmarks & engineering conclusions
+│   ├── TESTING.md                       # Testing strategy & test traceability matrix
+│   └── RESULTS.md                       # Benchmarks, ablation, limitations & conclusions
 ├── firmware/                            # ESP32 C++ PlatformIO/Arduino Smart DD firmware
 │   ├── platformio.ini                   # ESP32 build & ArduinoJson dependency config
-│   ├── README.md                        # Plug-and-play flashing, WiFi IP & BLE extension guide
+│   ├── README.md                        # Flashing, WiFi setup & BLE extension notes
 │   ├── include/                         # config.h, models.h, kinematics.h, smart_dd.h
 │   └── src/                             # smart_dd.cpp, main.cpp (REST server + Serial self-test)
 ├── src/
-│   ├── constants.py                     # Centralized named constants (zero magic numbers)
+│   ├── constants.py                     # Named constants
 │   ├── models/                          # Domain dataclasses & shared validated presets
 │   ├── validation/                      # Draft 2020-12 Schema + all 8 Section-13 rules & CSV validator
-│   ├── physics/                         # Exact trapezoidal/triangular KinematicsEngine
+│   ├── physics/                         # Trapezoidal/triangular KinematicsEngine
 │   ├── generator/                       # Seeded deterministic RequestGenerator & 4 traffic profiles
 │   ├── simulator/                       # Discrete-event SimulationEngine, ElevatorCar, Metrics & BenchmarkRunner
 │   ├── algorithms/                      # Strategy Pattern: FCFS, SCAN, Smart DD & AlgorithmFactory
 │   ├── esp32/                           # ESP32Protocol, ESP32RemoteAlgorithm & RunningESP32MockServer
-│   └── web/                             # FastAPI backend + 60 FPS Canvas/SVG Web GUI & Race UI
+│   └── web/                             # FastAPI backend + Canvas/SVG Web GUI & race UI
 └── tests/
     ├── unit/                            # Models, validation, kinematics, generator, allocators, docs, AST audit
     ├── integration/                     # Simulator, baselines, Smart DD superiority, edge cases & stress

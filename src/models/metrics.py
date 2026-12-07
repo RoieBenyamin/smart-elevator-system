@@ -111,14 +111,13 @@ class SimulationSummary:
     Input:
         algorithm_name (str): Name of the allocation algorithm evaluated.
         total_requests (int): Number of initial passenger requests submitted.
-        completed_requests (int): Number of completed requests with DROPOFF events.
+        completed_requests (int): Number of passengers delivered to their destination.
         overflow_requeues (int): Number of Section-9 full-car retry requests emitted.
-        avg_waiting_time_s (float): Mean Waiting Time (PICKUP - ASSIGN).
-        avg_ride_time_s (float): Mean Ride Time (DROPOFF - PICKUP).
-        avg_total_time_s (float): Mean Total Journey Time (DROPOFF - ASSIGN, primary KPI).
-        p95_total_time_s (float): 95th-percentile Total Journey Time.
-        max_total_time_s (float): Worst-case Total Journey Time.
-        avg_end_to_end_passenger_time_s (float): Mean time from original call to final dropoff across retries.
+        avg_waiting_time_s (float): Mean waiting time, final PICKUP - original ASSIGN.
+        avg_ride_time_s (float): Mean ride time, DROPOFF - PICKUP.
+        avg_total_time_s (float): Mean total journey time, DROPOFF - original ASSIGN (primary KPI).
+        p95_total_time_s (float): 95th-percentile total journey time.
+        max_total_time_s (float): Worst-case total journey time.
         simulation_end_time_s (float): Timestamp of the final simulation event.
         elevator_metrics (tuple[ElevatorMetrics, ...]): Per-car utilization metrics.
     Output:
@@ -134,7 +133,6 @@ class SimulationSummary:
     avg_total_time_s: float
     p95_total_time_s: float
     max_total_time_s: float
-    avg_end_to_end_passenger_time_s: float
     simulation_end_time_s: float
     elevator_metrics: tuple[ElevatorMetrics, ...]
 
@@ -157,7 +155,6 @@ class SimulationSummary:
             "avg_total_time_s": self.avg_total_time_s,
             "p95_total_time_s": self.p95_total_time_s,
             "max_total_time_s": self.max_total_time_s,
-            "avg_end_to_end_passenger_time_s": self.avg_end_to_end_passenger_time_s,
             "simulation_end_time_s": self.simulation_end_time_s,
             "elevator_metrics": [m.to_dict() for m in self.elevator_metrics],
         }

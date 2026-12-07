@@ -1,6 +1,6 @@
 # Low-Level Design (LLD)
 
-This document defines the concrete OOP abstractions, class hierarchies, public methods, typed parameters, state machines, and invariants for every module in the Smart Elevator Allocation System. It stays continuously synchronized with the source code across all implementation issues.
+This document defines the concrete OOP abstractions, class hierarchies, public methods, typed parameters, state machines, and invariants for every module in the Smart Elevator Allocation System. It describes the code as submitted.
 
 ---
 
@@ -199,6 +199,7 @@ classDiagram
         +record_pickup(request: Request, elevator_id: str, door_open_time_s: float) None
         +record_dropoff(request: Request, elevator_id: str, door_open_time_s: float) None
         +record_overflow_retry(root_request_id: str, retry_request_id: str) None
+        +request_metrics() list~RequestMetrics~
         +compute_summary(elevator_metrics: tuple~ElevatorMetrics~, simulation_end_time_s: float) SimulationSummary
         +export_output_csv(path: Path) None
     }
@@ -300,6 +301,7 @@ classDiagram
         -dict~str, int~ _exclusive_floor_counts
         -Optional~int~ _lobby_floor
         -Optional~str~ _building_type
+        -bool _use_heuristic_adjustments
         +initialize(config: SimulationConfig) None
         +allocate(request: Request) Response
         +update_state(state: ElevatorState) None
@@ -339,8 +341,8 @@ classDiagram
 3. **`SmartDestinationDispatchAlgorithm`**:
    - Filters strictly to eligible cars (`src, dst in floors`).
    - Checks projected peak capacity (`persons <= max_persons` and `load_kg <= max_weight_kg`) along every candidate directional stop insertion where `src` precedes `dst`.
-   - Computes exact **Marginal Cost** = `new_passenger_total_journey_time + sum(existing_passengers_dropoff_delay) + idle_lobby_bias` using `KinematicsEngine`, `door_open_s`, `door_close_s`, and `boarding_time_s.mean`.
-   - Actively groups passengers sharing `src` or `dst` (zero extra stop/door penalty) and incorporates `BuildingMetadata` (`building_type`, `lobby_floor`) for smart idle positioning.
+   - Computes the **Marginal Cost** = `new_passenger_total_journey_time + sum(existing_passengers_dropoff_delay) + overflow_penalty + heuristic_adjustment` by simulating each car's LOOK route with `KinematicsEngine`, `door_open_s`, `door_close_s`, and `boarding_time_s.mean`.
+   - Grouping happens through the cost itself: a car that already stops at `src` or `dst` needs no extra stop. `heuristic_adjustment` adds small bonuses and penalties (shared/adjacent destination, zone exclusivity, idle-lobby bias from `BuildingMetadata`). `SmartDestinationDispatchAlgorithm(use_heuristic_adjustments=False)` turns them off; the benchmark uses this as the `smart_dd_pure` ablation.
    - Synchronizes shadow car state whenever `update_state(ElevatorState)` arrives.
 4. **`ESP32RemoteAlgorithm` & `RunningESP32MockServer`**:
    - Serializes exact `CONTRACT.md` JSON payloads (zero extra keys) to `POST /init`, `POST /allocate`, `POST /state`, and `GET /health`.

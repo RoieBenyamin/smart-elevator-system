@@ -200,6 +200,9 @@ CLI_EXIT_ERROR: Final[int] = 1
 ALGO_FCFS: Final[str] = "fcfs"
 ALGO_SCAN: Final[str] = "scan"
 ALGO_SMART_DD: Final[str] = "smart_dd"
+# Ablation variant: Smart DD marginal cost only, without the heuristic
+# adjustments (grouping bonus, zone weight, lobby bias). Benchmark use only.
+ALGO_SMART_DD_PURE: Final[str] = "smart_dd_pure"
 ALGO_ESP32: Final[str] = "esp32"
 
 VALID_ALGORITHM_NAMES: Final[frozenset[str]] = frozenset(
@@ -212,7 +215,11 @@ VALID_ALGORITHM_NAMES: Final[frozenset[str]] = frozenset(
 )
 
 INFINITE_COST: Final[float] = float("inf")
-IDLE_LOBBY_BIAS_WEIGHT: Final[float] = 0.5
+# Penalty (seconds) for pulling an idle car away from the lobby.
+IDLE_LOBBY_BIAS_S: Final[float] = 0.5
+# Dimensionless factor applied to IDLE_LOBBY_BIAS_S in non-office buildings,
+# where less traffic starts at the lobby.
+NON_OFFICE_LOBBY_BIAS_FACTOR: Final[float] = 0.25
 CAPACITY_OVERFLOW_PENALTY_S: Final[float] = 10000.0
 MARGINAL_DELAY_WEIGHT: Final[float] = 1.0
 SHARED_DESTINATION_BONUS_S: Final[float] = 1.5
@@ -266,7 +273,16 @@ RACE_DEFAULT_ALGORITHMS: Final[tuple[str, ...]] = (
 # ==============================================================================
 # Reproducible Benchmark Suite Defaults (Issue #11)
 # ==============================================================================
-BENCHMARK_DEFAULT_SEEDS: Final[tuple[int, ...]] = (1, 7, 42, 100, 2026)
+BENCHMARK_DEFAULT_SEEDS: Final[tuple[int, ...]] = tuple(range(1, 21))
 BENCHMARK_DEFAULT_REQUEST_COUNT: Final[int] = 80
-BENCHMARK_DEFAULT_DURATION_S: Final[float] = 240.0
+# 80 requests in 720 s (about 6.7 per minute) keeps every preset below
+# saturation. 240 s is the documented peak-load run (see docs/RESULTS.md).
+BENCHMARK_DEFAULT_DURATION_S: Final[float] = 720.0
+BENCHMARK_PEAK_DURATION_S: Final[float] = 240.0
+BENCHMARK_ALGORITHMS: Final[tuple[str, ...]] = (
+    ALGO_FCFS,
+    ALGO_SCAN,
+    ALGO_SMART_DD,
+    ALGO_SMART_DD_PURE,
+)
 PERCENTAGE_SCALE: Final[float] = 100.0

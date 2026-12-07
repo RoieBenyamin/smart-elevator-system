@@ -234,7 +234,7 @@
         <div class="telemetry-column">
           <div class="kpi-grid">
             <div class="kpi-card primary-kpi">
-              <span class="kpi-label">Avg Total Time (DROPOFF − ASSIGN)</span>
+              <span class="kpi-label" title="Per passenger: final DROPOFF minus the original call time, including any full-car retries.">Avg Total Time (DROPOFF − ASSIGN)</span>
               <strong id="kpi-total" class="kpi-value">--</strong>
             </div>
             <div class="kpi-card">
@@ -336,12 +336,12 @@
                 <tr>
                   <th>Rank</th>
                   <th>Algorithm</th>
-                  <th>Avg Total Time (Primary)</th>
+                  <th title="Per passenger: final DROPOFF minus the original call time, including any full-car retries.">Avg Total Time (Primary)</th>
                   <th>Avg Wait</th>
                   <th>Avg Ride</th>
                   <th>P95 Total</th>
                   <th>Retries</th>
-                  <th>vs. FCFS</th>
+                  <th title="Change in average total time relative to FCFS. Negative means faster.">Δ time vs FCFS (− = faster)</th>
                 </tr>
               </thead>
               <tbody id="race-leaderboard-body"></tbody>
