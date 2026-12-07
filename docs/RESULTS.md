@@ -28,23 +28,23 @@ python main.py benchmark --count 80 --duration 240 --seeds 1,7,42,100,2026
 
 ---
 
-## 2. Headline Benchmark Results (Primary Objective: Avg Total Journey Time)
+## 2. Headline Benchmark Results (Primary Objective: Avg End-to-End Total Journey Time)
 
 | Building | Traffic Profile | FCFS Total (s) | SCAN Total (s) | Smart DD Total (s) | Smart DD vs FCFS | Smart DD vs SCAN | Retries (FCFS/SCAN/DD) |
 |---|---|---:|---:|---:|---:|---:|---:|
-| Destination Dispatch Tower (4 Cars) | `morning_up_peak` | 91.65 | 83.86 | **74.96** | **+18.2%** | **+10.6%** | 0 / 4 / **0** |
-| Destination Dispatch Tower (4 Cars) | `evening_down_peak` | 102.60 | 94.34 | **73.81** | **+28.1%** | **+21.8%** | 2 / 3 / **0** |
-| Destination Dispatch Tower (4 Cars) | `mixed` | 91.62 | 83.68 | **71.41** | **+22.1%** | **+14.7%** | 0 / 0 / **0** |
-| Destination Dispatch Tower (4 Cars) | `stress_test` | 79.02 | 68.78 | **65.92** | **+16.6%** | **+4.2%** | 0 / 0 / **0** |
-| Ariel Tower (`example.config.json`) | `morning_up_peak` | 157.41 | 154.05 | **151.27** | **+3.9%** | **+1.8%** | 170 / 228 / 190 |
-| Ariel Tower (`example.config.json`) | `evening_down_peak` | 146.01 | 145.05 | **141.78** | **+2.9%** | **+2.3%** | 164 / 177 / **129** |
-| Ariel Tower (`example.config.json`) | `mixed` | 173.49 | 180.56 | **174.78** | -0.7% | **+3.2%** | 61 / 90 / **60** |
-| Ariel Tower (`example.config.json`) | `stress_test` | 153.04 | 149.42 | **152.44** | +0.4% | -2.0% | 61 / 61 / 62 |
-| Skyline Express Tower (3 Zoned Cars) | `morning_up_peak` | 108.02 | 102.89 | **100.90** | **+6.6%** | **+1.9%** | 8 / 23 / **7** |
-| Skyline Express Tower (3 Zoned Cars) | `evening_down_peak` | 115.05 | 107.84 | **102.22** | **+11.2%** | **+5.2%** | 23 / 36 / **14** |
-| Skyline Express Tower (3 Zoned Cars) | `mixed` | 114.77 | 113.53 | **109.03** | **+5.0%** | **+4.0%** | 0 / 1 / **0** |
-| Skyline Express Tower (3 Zoned Cars) | `stress_test` | 97.95 | 97.22 | **90.99** | **+7.1%** | **+6.4%** | 0 / 2 / **0** |
-| **Overall Macro-Average (12 scenarios)** | **All Profiles** | **119.22** | **115.10** | **109.13** | **+8.5%** | **+5.2%** | **489 / 625 / 462** |
+| Destination Dispatch Tower (4 Cars) | `morning_up_peak` | 83.85 | 81.84 | **72.80** | **+13.2%** | **+11.0%** | 0 / 0 / **0** |
+| Destination Dispatch Tower (4 Cars) | `evening_down_peak` | 99.21 | 94.86 | **71.52** | **+27.9%** | **+24.6%** | 0 / 0 / **0** |
+| Destination Dispatch Tower (4 Cars) | `mixed` | 90.24 | 83.49 | **66.43** | **+26.4%** | **+20.4%** | 0 / 0 / **0** |
+| Destination Dispatch Tower (4 Cars) | `stress_test` | 75.53 | 68.71 | **59.80** | **+20.8%** | **+13.0%** | 0 / 0 / **0** |
+| Ariel Tower (`example.config.json`) | `morning_up_peak` | 182.78 | 190.44 | **176.43** | **+3.5%** | **+7.4%** | 197 / 223 / **155** |
+| Ariel Tower (`example.config.json`) | `evening_down_peak` | **177.27** | 186.57 | 179.51 | -1.3% | **+3.8%** | 133 / 171 / **131** |
+| Ariel Tower (`example.config.json`) | `mixed` | 187.60 | 196.79 | **185.55** | **+1.1%** | **+5.7%** | 55 / 85 / 56 |
+| Ariel Tower (`example.config.json`) | `stress_test` | 162.34 | 162.63 | **161.21** | **+0.7%** | **+0.9%** | 59 / 64 / **58** |
+| Skyline Express Tower (3 Zoned Cars) | `morning_up_peak` | 105.93 | 104.86 | **101.58** | **+4.1%** | **+3.1%** | 20 / 20 / **5** |
+| Skyline Express Tower (3 Zoned Cars) | `evening_down_peak` | 121.22 | 112.52 | **101.37** | **+16.4%** | **+9.9%** | 26 / 33 / **5** |
+| Skyline Express Tower (3 Zoned Cars) | `mixed` | 112.88 | 112.36 | **109.77** | **+2.8%** | **+2.3%** | 0 / 0 / **0** |
+| Skyline Express Tower (3 Zoned Cars) | `stress_test` | 98.32 | 96.53 | **89.71** | **+8.8%** | **+7.1%** | 0 / 0 / **0** |
+| **Overall Macro-Average (12 scenarios)** | **All Profiles** | **124.76** | **124.30** | **114.64** | **+8.1%** | **+7.8%** | **490 / 596 / 410** |
 
 ### Visual Comparison — 4-Car Destination Dispatch Tower (Avg Total Time in Seconds, Lower Is Better)
 
@@ -52,40 +52,44 @@ python main.py benchmark --count 80 --duration 240 --seeds 1,7,42,100,2026
 xychart-beta
     title "4-Car Office Tower: Avg Total Journey Time (s) — Lower is Better"
     x-axis ["Morning Peak", "Evening Peak", "Mixed", "Stress Test"]
-    y-axis "Avg Total Journey Time (s)" 0 --> 115
-    bar [91.65, 102.60, 91.62, 79.02]
-    bar [83.86, 94.34, 83.68, 68.78]
-    bar [74.96, 73.81, 71.41, 65.92]
+    y-axis "Avg Total Journey Time (s)" 0 --> 110
+    bar [83.85, 99.21, 90.24, 75.53]
+    bar [81.84, 94.86, 83.49, 68.71]
+    bar [72.80, 71.52, 66.43, 59.80]
 ```
 
 *(Series order per category: Bar 1 = FCFS, Bar 2 = SCAN, Bar 3 = Smart Destination Dispatch.)*
 
 ---
 
-## 3. Wait Time vs. Ride Time & Tail Latency (P95) Breakdown
+## 3. Wait Time vs. Ride Time & Tail Latency (P95) Breakdown (All 12 Scenarios)
 
 | Building | Profile | Wait (FCFS / SCAN / DD) | Ride (FCFS / SCAN / DD) | P95 Total (FCFS / SCAN / DD) |
 |---|---|---:|---:|---:|
-| Destination Dispatch Tower (4 Cars) | `morning_up_peak` | 44.25 / **26.22** / 32.26 | 47.40 / 57.64 / **42.70** | 159.70 / 166.64 / **141.33** |
-| Destination Dispatch Tower (4 Cars) | `evening_down_peak` | 44.62 / 39.74 / **32.89** | 57.98 / 54.60 / **40.92** | 170.52 / 167.72 / **130.58** |
-| Destination Dispatch Tower (4 Cars) | `mixed` | 44.65 / 38.60 / **33.97** | 46.97 / 45.08 / **37.44** | 156.91 / 166.82 / **139.86** |
-| Destination Dispatch Tower (4 Cars) | `stress_test` | 39.98 / **25.76** / 30.25 | 39.03 / 43.02 / **35.67** | 133.60 / 134.38 / **114.84** |
-| Skyline Express Tower (3 Zoned Cars) | `morning_up_peak` | 46.70 / **43.96** / 46.21 | 61.32 / 58.93 / **54.70** | 192.14 / 193.00 / **180.11** |
-| Skyline Express Tower (3 Zoned Cars) | `evening_down_peak` | 49.32 / 44.20 / **43.71** | 65.73 / 63.64 / **58.51** | 210.87 / 192.72 / **185.86** |
-| Skyline Express Tower (3 Zoned Cars) | `mixed` | 55.36 / 52.56 / **52.41** | 59.41 / 60.97 / **56.62** | **219.09** / 242.34 / 224.05 |
-| Skyline Express Tower (3 Zoned Cars) | `stress_test` | 45.42 / **41.17** / 42.07 | 52.54 / 56.06 / **48.92** | 177.18 / 192.57 / **172.03** |
+| Destination Dispatch Tower (4 Cars) | `morning_up_peak` | 29.61 / **23.93** / 33.52 | 54.24 / 57.90 / **39.27** | 155.93 / 163.99 / **120.84** |
+| Destination Dispatch Tower (4 Cars) | `evening_down_peak` | 46.23 / 40.23 / **33.26** | 52.98 / 54.63 / **38.26** | 164.40 / 166.65 / **123.38** |
+| Destination Dispatch Tower (4 Cars) | `mixed` | 44.73 / 38.48 / **32.53** | 45.51 / 45.02 / **33.90** | 158.07 / 166.82 / **123.77** |
+| Destination Dispatch Tower (4 Cars) | `stress_test` | 33.71 / **25.94** / 28.36 | 41.81 / 42.78 / **31.43** | 132.62 / 134.14 / **105.67** |
+| Ariel Tower (`example.config.json`) | `morning_up_peak` | 86.73 / **84.77** / 86.37 | **67.69** / 68.40 / 68.39 | 286.62 / **279.82** / 285.93 |
+| Ariel Tower (`example.config.json`) | `evening_down_peak` | 66.06 / 65.31 / **63.20** | **78.67** / 79.48 / 79.55 | 285.75 / **281.22** / 295.46 |
+| Ariel Tower (`example.config.json`) | `mixed` | 95.10 / 96.94 / **94.54** | 80.82 / 82.10 / **79.38** | 354.81 / 354.11 / **351.88** |
+| Ariel Tower (`example.config.json`) | `stress_test` | 76.91 / 77.40 / **76.86** | 75.77 / **73.01** / 74.53 | 290.86 / **288.19** / 289.16 |
+| Skyline Express Tower (3 Zoned Cars) | `morning_up_peak` | 46.33 / **45.47** / 46.02 | 58.74 / 58.18 / **55.23** | **183.06** / 198.74 / 186.46 |
+| Skyline Express Tower (3 Zoned Cars) | `evening_down_peak` | 50.64 / 45.02 / **43.04** | 66.03 / 62.93 / **57.01** | 193.10 / 193.35 / **182.77** |
+| Skyline Express Tower (3 Zoned Cars) | `mixed` | 54.44 / **51.99** / 52.56 | 58.44 / 60.37 / **57.21** | **213.35** / 226.88 / 225.84 |
+| Skyline Express Tower (3 Zoned Cars) | `stress_test` | 45.43 / **41.32** / 42.33 | 52.89 / 55.21 / **47.38** | 173.38 / 183.36 / **170.89** |
 
 ---
 
 ## 4. Key Analytical Findings
 
 1. **The Destination Dispatch Trade-Off in Action (Wait vs. Ride)**:
-   In the 4-Car Office Tower during `morning_up_peak`, SCAN gets passengers into a car slightly faster (`26.22 s` wait vs. `32.26 s` for Smart DD) because hall-call sweeps load passengers into whichever car arrives first at the lobby. However, that car ends up stopping at almost every floor (`57.64 s` average ride time). Smart Destination Dispatch intentionally waits `+6.0 s` longer to group passengers heading to identical/adjacent floors into the same car, slashing Ride Time by **-14.94 s (`42.70 s`)**, cutting Total Journey Time by **-10.6% vs. SCAN** and **-18.2% vs. FCFS**, and reducing P95 tail latency by **-25.3 s**!
+   In the 4-Car Office Tower during `morning_up_peak`, SCAN gets passengers into a car slightly faster (`23.93 s` wait vs. `33.52 s` for Smart DD) because hall-call sweeps load passengers into whichever car arrives first at the lobby. However, that car ends up stopping at almost every floor (`57.90 s` average ride time). Smart Destination Dispatch intentionally waits slightly longer to group passengers heading to identical/adjacent floors into the same car, slashing Ride Time by **-18.63 s (`39.27 s`)**, cutting Total Journey Time by **-11.0% vs. SCAN** and **-13.2% vs. FCFS**, and reducing P95 tail latency by **-43.15 s**!
 2. **Dramatic Gains Across All Traffic Patterns When Routing Freedom Exists**:
-   - In the 4-car homogeneous tower, Smart DD wins **4 out of 4 profiles** with **16.6%–28.1% reduction vs. FCFS**, **4.2%–21.8% reduction vs. SCAN**, and **zero capacity-overflow retries**.
-   - In the 3-car zoned express tower (Skyline), Smart DD again wins **4 out of 4 profiles** (**+5.0% to +11.2% vs. FCFS**; **+1.9% to +6.4% vs. SCAN**) while reducing overflow retries by **66% vs. SCAN** (`21` vs. `62`).
+   - In the 4-car homogeneous tower, Smart DD wins **4 out of 4 profiles** with **13.2%–27.9% reduction vs. FCFS**, **11.0%–24.6% reduction vs. SCAN**, and **zero capacity-overflow retries**.
+   - In the 3-car zoned express tower (Skyline), Smart DD again wins **4 out of 4 profiles** (**+2.8% to +16.4% vs. FCFS**; **+2.3% to +9.9% vs. SCAN**) while reducing overflow retries by **81% vs. SCAN** (`10` vs. `53`).
 3. **Understanding Asymmetric Bottlenecks (`Ariel Tower` Reference Config)**:
-   In `example.config.json`, `E2` skips floors `-2, -1, 1..9` (11 floors), leaving `E1` as the *sole* eligible elevator for ~65% of generated trips. When `80` requests arrive in `240 s`, `E1` saturates near physical throughput capacity regardless of allocation algorithm. Even under this severe structural bottleneck, Smart DD reduces `morning_up_peak` Total Journey Time by **3.9% vs. FCFS / 1.8% vs. SCAN** and cuts `evening_down_peak` overflow retries from `177` (SCAN) down to **`129` (-27%)**.
+   In `example.config.json`, `E2` skips floors `-2, -1, 1..9` (11 floors), leaving `E1` as the *sole* eligible elevator for ~65% of generated trips. When `80` requests arrive in `240 s`, `E1` saturates near physical throughput capacity regardless of allocation algorithm. Even under this severe structural bottleneck, Smart DD wins **3 out of 4 profiles**, reduces `morning_up_peak` Total Journey Time by **3.5% vs. FCFS / 7.4% vs. SCAN**, and cuts total Ariel Tower overflow retries from `543` (SCAN) down to **`400` (-26%)**.
 4. **Hardware Parity (PC ↔ ESP32 WiFi)**:
    Running `SmartDestinationDispatchAlgorithm` remotely over WiFi HTTP/JSON (`ESP32RemoteAlgorithm` → `RunningESP32MockServer`) achieved **bit-for-bit identical `output.csv` and KPIs** to the in-process Python implementation, while our lightweight fixed-SRAM C++ `SmartDestinationDispatchAllocator` in `firmware/` replicates the exact same marginal-cost rollout on ESP32 microcontrollers in sub-millisecond per-request latency.
 

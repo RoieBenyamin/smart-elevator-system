@@ -124,7 +124,7 @@ def test_smart_dd_marginal_delay_protects_loaded_car() -> None:
     algo = SmartDestinationDispatchAlgorithm()
     algo.initialize(config)
 
-    # Park E2 at floor 4 so all 6 lobby->15 riders group onto lobby car E1 first
+    # Park E2 at floor 4 so all 3 lobby->15 riders group onto lobby car E1 first
     algo.update_state(
         ElevatorState(
             elevator_id="E2",
@@ -145,9 +145,9 @@ def test_smart_dd_marginal_delay_protects_loaded_car() -> None:
         resp = algo.allocate(req)
         assert resp.elevator_id == "E1"
 
-    # Now E1 is AT floor 0 (0 floors from src=0) carrying 6 riders to floor 15,
-    # while E2 is IDLE at floor 4. A new passenger 0 -> 3 would delay all 6 riders
-    # on E1 by a full stop cycle (+45s total), so Smart DD MUST choose E2!
+    # Now E1 is AT floor 0 (0 floors from src=0) carrying 3 riders to floor 15,
+    # while E2 is IDLE at floor 4. A new passenger 0 -> 3 would delay all 3 riders
+    # on E1 by a full stop cycle, so Smart DD MUST choose E2!
     short_req = Request(
         request_id="R_SHORT",
         time_s=TIME_ONE,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import io
 import math
 from pathlib import Path
 from typing import Optional
@@ -324,9 +325,9 @@ class MetricsCollector:
         Output:
             str: Complete output.csv text with exact Section-12 header.
         """
-        lines = [CSV_DELIMITER.join(OUTPUT_CSV_HEADERS)]
+        buffer = io.StringIO()
+        writer = csv.writer(buffer, delimiter=CSV_DELIMITER, lineterminator="\n")
+        writer.writerow(OUTPUT_CSV_HEADERS)
         for row in self._output_rows:
-            lines.append(
-                CSV_DELIMITER.join(str(cell) for cell in row.to_csv_row())
-            )
-        return "\n".join(lines) + "\n"
+            writer.writerow(row.to_csv_row())
+        return buffer.getvalue()

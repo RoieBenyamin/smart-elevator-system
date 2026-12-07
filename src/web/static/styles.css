@@ -762,7 +762,7 @@ input[type="range"] {
 
 .log-row {
   display: grid;
-  grid-template-columns: 54px 48px 64px minmax(0, 1fr);
+  grid-template-columns: 52px minmax(54px, 74px) 64px minmax(0, 1fr);
   gap: 0.35rem;
   align-items: center;
   padding: 0.24rem 0.42rem;

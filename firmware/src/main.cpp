@@ -2,6 +2,8 @@
 #include <ArduinoJson.h>
 #include <WebServer.h>
 #include <WiFi.h>
+#include <cmath>
+#include <cstring>
 
 #include "config.h"
 #include "models.h"
@@ -72,26 +74,61 @@ static void handleInit() {
   static ElevatorSpec specs[MAX_ELEVATORS];
   int count = 0;
   for (JsonObject elev_obj : elev_arr) {
-    ElevatorSpec& spec = specs[count++];
+    ElevatorSpec& spec = specs[count];
     spec = ElevatorSpec{};
     const char* id_str = elev_obj["id"].as<const char*>();
-    if (id_str != nullptr) {
-      std::strncpy(spec.id, id_str, MAX_ID_LENGTH - 1);
+    if (id_str == nullptr || id_str[0] == '\0') {
+      JsonDocument err;
+      err["error"] = "Elevator id must be a non-empty string";
+      sendJsonResponse(422, err);
+      return;
+    }
+    std::strncpy(spec.id, id_str, MAX_ID_LENGTH - 1);
+    for (int prev = 0; prev < count; ++prev) {
+      if (std::strcmp(specs[prev].id, spec.id) == 0) {
+        JsonDocument err;
+        err["error"] = "Duplicate elevator id";
+        sendJsonResponse(422, err);
+        return;
+      }
     }
 
     JsonVariant floors_var = elev_obj["floors"];
     if (floors_var.is<JsonObject>()) {
+      if (floors_var["min"].isNull() || floors_var["max"].isNull()) {
+        JsonDocument err;
+        err["error"] = "Floors range requires min and max";
+        sendJsonResponse(422, err);
+        return;
+      }
       spec.is_range = true;
       spec.min_floor = floors_var["min"].as<int>();
       spec.max_floor = floors_var["max"].as<int>();
+      if (spec.max_floor < spec.min_floor) {
+        JsonDocument err;
+        err["error"] = "Floors range requires max >= min";
+        sendJsonResponse(422, err);
+        return;
+      }
     } else if (floors_var.is<JsonArray>()) {
+      JsonArray fl_arr = floors_var.as<JsonArray>();
+      if (fl_arr.size() == 0 ||
+          fl_arr.size() > static_cast<size_t>(MAX_FLOORS_PER_ELEVATOR)) {
+        JsonDocument err;
+        err["error"] = "Floors array empty or exceeds MAX_FLOORS_PER_ELEVATOR";
+        sendJsonResponse(422, err);
+        return;
+      }
       spec.is_range = false;
       spec.explicit_floor_count = 0;
-      for (JsonVariant fl : floors_var.as<JsonArray>()) {
-        if (spec.explicit_floor_count < MAX_FLOORS_PER_ELEVATOR) {
-          spec.explicit_floors[spec.explicit_floor_count++] = fl.as<int>();
-        }
+      for (JsonVariant fl : fl_arr) {
+        spec.explicit_floors[spec.explicit_floor_count++] = fl.as<int>();
       }
+    } else {
+      JsonDocument err;
+      err["error"] = "Elevator floors must be an object {min,max} or array";
+      sendJsonResponse(422, err);
+      return;
     }
 
     spec.initial_floor = elev_obj["initial_floor"].as<int>();
@@ -105,6 +142,21 @@ static void handleInit() {
     spec.boarding.mean_s = elev_obj["boarding_time_s"]["mean"].as<float>();
     spec.boarding.std_s = elev_obj["boarding_time_s"]["std"].as<float>();
     spec.boarding.min_s = elev_obj["boarding_time_s"]["min"].as<float>();
+
+    if (!spec.servesFloor(spec.initial_floor) ||
+        !(spec.max_weight_kg > 0.0f) || spec.max_persons < 1 ||
+        spec.door_open_s < 0.0f || spec.door_close_s < 0.0f ||
+        !(spec.max_speed_floors_per_s > 0.0f) ||
+        !(spec.acceleration_floors_per_s2 > 0.0f) ||
+        !(spec.boarding.mean_s > 0.0f) || spec.boarding.std_s < 0.0f ||
+        spec.boarding.min_s < 0.0f ||
+        spec.boarding.min_s > spec.boarding.mean_s) {
+      JsonDocument err;
+      err["error"] = "Invalid elevator kinematics, capacity, or initial_floor";
+      sendJsonResponse(422, err);
+      return;
+    }
+    count++;
   }
 
   if (!allocator.initialize(specs, count, meta)) {
@@ -138,12 +190,24 @@ static void handleAllocate() {
 
   RequestMsg req{};
   const char* req_id = doc["request_id"].as<const char*>();
-  if (req_id != nullptr) {
-    std::strncpy(req.request_id, req_id, MAX_ID_LENGTH - 1);
+  if (req_id == nullptr || req_id[0] == '\0' || doc["time_s"].isNull() ||
+      doc["src"].isNull() || doc["dst"].isNull()) {
+    JsonDocument err;
+    err["error"] = "Missing required Request fields (request_id, time_s, src, dst)";
+    sendJsonResponse(422, err);
+    return;
   }
+  std::strncpy(req.request_id, req_id, MAX_ID_LENGTH - 1);
   req.time_s = doc["time_s"].as<float>();
   req.src = doc["src"].as<int>();
   req.dst = doc["dst"].as<int>();
+
+  if (req.time_s < 0.0f || req.src == req.dst) {
+    JsonDocument err;
+    err["error"] = "Invalid Request: time_s must be >= 0 and src != dst";
+    sendJsonResponse(422, err);
+    return;
+  }
 
   ResponseMsg result = allocator.allocate(req);
   if (!result.ok) {
@@ -178,11 +242,22 @@ static void handleState() {
 
   ElevatorStateMsg msg{};
   const char* eid = doc["elevator_id"].as<const char*>();
-  if (eid != nullptr) {
-    std::strncpy(msg.elevator_id, eid, MAX_ID_LENGTH - 1);
+  if (eid == nullptr || eid[0] == '\0' || doc["time_s"].isNull() ||
+      doc["floor"].isNull() || !doc["queue"].is<JsonArray>()) {
+    JsonDocument err;
+    err["error"] = "Missing required ElevatorState fields";
+    sendJsonResponse(422, err);
+    return;
   }
+  std::strncpy(msg.elevator_id, eid, MAX_ID_LENGTH - 1);
   msg.time_s = doc["time_s"].as<float>();
   msg.floor = doc["floor"].as<int>();
+  if (msg.time_s < 0.0f) {
+    JsonDocument err;
+    err["error"] = "ElevatorState time_s must be >= 0";
+    sendJsonResponse(422, err);
+    return;
+  }
 
   JsonArray q_arr = doc["queue"].as<JsonArray>();
   msg.queue_count = 0;
@@ -201,7 +276,12 @@ static void handleState() {
     msg.load_kg = doc["load_kg"].as<float>();
   }
 
-  allocator.updateState(msg);
+  if (!allocator.updateState(msg)) {
+    JsonDocument err;
+    err["error"] = "Unknown elevator_id in ElevatorState";
+    sendJsonResponse(422, err);
+    return;
+  }
 
   JsonDocument resp;
   resp["status"] = "updated";
@@ -213,7 +293,7 @@ static void handleState() {
  */
 static void runSerialSelfTest() {
   Serial.println("[SELF-TEST] Running onboard SmartDestinationDispatch test...");
-  static ElevatorSpec specs[2];
+  ElevatorSpec specs[2];
   specs[0] = ElevatorSpec{};
   std::strncpy(specs[0].id, "E1", MAX_ID_LENGTH - 1);
   specs[0].is_range = true;
@@ -224,7 +304,7 @@ static void runSerialSelfTest() {
   specs[1] = ElevatorSpec{};
   std::strncpy(specs[1].id, "E2", MAX_ID_LENGTH - 1);
   specs[1].is_range = true;
-  specs[1].min_floor = 10;
+  specs[1].min_floor = 0;
   specs[1].max_floor = 20;
   specs[1].initial_floor = 10;
 
@@ -233,8 +313,14 @@ static void runSerialSelfTest() {
   meta.lobby_floor = 0;
   meta.is_office = true;
 
-  static SmartDestinationDispatchAllocator test_alloc;
-  test_alloc.initialize(specs, 2, meta);
+  // Allocate temporarily on heap (and free immediately) to avoid wasting ~73 KB static .bss DRAM
+  SmartDestinationDispatchAllocator* test_alloc =
+      new SmartDestinationDispatchAllocator();
+  if (test_alloc == nullptr) {
+    Serial.println("[SELF-TEST] Out of heap memory.");
+    return;
+  }
+  test_alloc->initialize(specs, 2, meta);
 
   RequestMsg req{};
   std::strncpy(req.request_id, "SELF_R1", MAX_ID_LENGTH - 1);
@@ -242,16 +328,18 @@ static void runSerialSelfTest() {
   req.src = 0;
   req.dst = 7;
 
-  ResponseMsg r = test_alloc.allocate(req);
+  ResponseMsg r = test_alloc->allocate(req);
   Serial.printf(
       "[SELF-TEST] %s -> %s (ok=%d)\n",
       r.request_id,
       r.elevator_id,
       static_cast<int>(r.ok));
+  delete test_alloc;
 }
 
 void setup() {
   Serial.begin(SERIAL_BAUD_RATE);
+  Serial.setTimeout(50);
   delay(200);
   Serial.println("\n=== Smart Elevator ESP32 Allocator (Smart DD) ===");
 

@@ -474,3 +474,46 @@ def test_requests_and_output_csv_validation(
     )
     with pytest.raises(ContractValidationError):
         validator.validate_output_csv(wrong_floor_out, ariel_config)
+
+    # Duplicate request_id in requests.csv rejected
+    dup_req_csv = tmp_path / "dup_requests.csv"
+    dup_req_csv.write_text(
+        "request_id,time_s,src,dst\nR1,1.00,0,7\nR1,2.00,0,8\n",
+        encoding=CSV_ENCODING,
+    )
+    with pytest.raises(ContractValidationError):
+        validator.validate_requests_csv(dup_req_csv, ariel_config)
+
+    # Underscore integer in CSV rejected
+    underscore_csv = tmp_path / "underscore_requests.csv"
+    underscore_csv.write_text(
+        "request_id,time_s,src,dst\nR1,1.00,0,1_0\n",
+        encoding=CSV_ENCODING,
+    )
+    with pytest.raises(ContractValidationError):
+        validator.validate_requests_csv(underscore_csv, ariel_config)
+
+    # Mismatched Response.request_id rejected
+    req_obj = Request(request_id="R1", time_s=1.0, src=0, dst=7)
+    with pytest.raises(ContractValidationError):
+        validator.validate_response(
+            {"request_id": "R999", "elevator_id": "E1"},
+            request=req_obj,
+            config=ariel_config,
+        )
+
+    # Chronology violation in output.csv (PICKUP before ASSIGN) rejected
+    bad_chrono_out = tmp_path / "bad_chrono_output.csv"
+    bad_chrono_out.write_text(
+        "request_id,time_s,src,dst,elevator_id,event,floor\n"
+        "R1,5.00,0,7,E1,ASSIGN,0\n"
+        "R1,3.00,0,7,E1,PICKUP,0\n"
+        "R1,22.00,0,7,E1,DROPOFF,7\n",
+        encoding=CSV_ENCODING,
+    )
+    with pytest.raises(ContractValidationError):
+        validator.validate_output_csv(bad_chrono_out, ariel_config)
+
+    # Missing config file rejected
+    with pytest.raises(ContractValidationError):
+        validator.validate_config_file(tmp_path / "does_not_exist.json")

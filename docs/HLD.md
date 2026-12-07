@@ -41,11 +41,11 @@ flowchart LR
     subgraph Hardware["Edge Microcontroller (ESP32)"]
         ESPHTTP["ESP32 WiFi REST Server (/init, /allocate, /state, /health)"]
         ESPCORE["C++ SmartDestinationDispatchAllocator"]
-        MOCK["ESP32MockServer (PC Loopback Mode)"]
+        MOCK["RunningESP32MockServer (PC Loopback Mode)"]
     end
 
     subgraph Presentation["CLI & Animated Web GUI"]
-        CLI["main.py CLI (generate, simulate, race, benchmark, web)"]
+        CLI["main.py CLI (generate, simulate, benchmark, web, esp32-mock)"]
         API["FastAPI Backend (src/web/app.py)"]
         UI["60 FPS Canvas/SVG Web App + Algorithm Race"]
     end
@@ -84,7 +84,7 @@ flowchart LR
 | **Contract & Validation** | `contracts/`, `src/models/`, `src/validation/` | Defines immutable domain models matching `$defs`, validates Draft 2020-12 JSON Schema (`additionalProperties: false`), enforces all 8 Section-13 semantic rules, and validates `requests.csv` / `output.csv`. |
 | **Deterministic Request Generator** | `src/generator/` | Generates repeatable traffic streams (`morning_up_peak`, `evening_down_peak`, `mixed`, `stress_test`) using `SimulationConfig` + `seed`, filtering strictly to co-servable `(src, dst)` pairs and sorting by `(time_s, request_id)`. |
 | **Physics Kinematics** | `src/physics/` | Computes exact travel durations (trapezoidal vs. triangular), minimum braking distances for mid-flight stops, and continuous position/velocity interpolation at any timestamp `t`. |
-| **Discrete-Event Simulator** | `src/simulator/` | Advances simulation clock via an event priority queue (`REQUEST_ARRIVAL`, `FLOOR_ARRIVAL`, `DOOR_OPENED`, `DWELL_COMPLETE`, `DOOR_CLOSED`), enforces capacity/weight with Section-9 retries, emits `ElevatorState` updates, records `output.csv`, and computes KPIs. |
+| **Discrete-Event Simulator** | `src/simulator/` | Advances simulation clock via an event priority queue (`REQUEST_ARRIVAL`, `ELEVATOR_ARRIVAL`, `DOOR_OPENED`, `DWELL_COMPLETE`, `DOOR_CLOSED`), enforces capacity/weight with Section-9 retries, emits `ElevatorState` updates, records `output.csv`, and computes KPIs. |
 | **Allocation Algorithms** | `src/algorithms/` | Implements `AllocationAlgorithm` ABC with `FCFSAlgorithm`, `SCANAlgorithm`, and `SmartDestinationDispatchAlgorithm` (Minimum Marginal Cost Insertion + `BuildingMetadata` idle awareness). |
 | **ESP32 Bridge & Firmware** | `src/esp32/`, `firmware/` | Bridges the PC simulator to an ESP32 over WiFi HTTP/JSON using exact `CONTRACT.md` payloads; includes a lightweight C++ `SmartDestinationDispatchAllocator` on ESP32 and a local Python loopback mock server for hardware-free E2E testing. |
 | **Web Visualization GUI** | `src/web/` | FastAPI server + modern dark-themed HTML5 Canvas/SVG SPA providing 60 FPS kinematic animation, sliding doors, passenger badges, playback controls, live KPIs, file upload/generation, ESP32 IP mode, `output.csv` download, and synchronized **Algorithm Race** mode. |
@@ -111,15 +111,15 @@ sequenceDiagram
         Alg->>Alg: Filter eligible cars (src, dst in floors) & evaluate cost
         Alg-->>Sim: Response(request_id, elevator_id)
         Sim->>Sim: Validate Rule #8 (elevator serves src & dst)
-        Sim->>Log: record(ASSIGN, t=r.time_s, floor=r.src)
-        Sim->>Car: enqueue_passenger(r)
+        Sim->>Log: record_assign(r, elevator_id)
+        Sim->>Car: add_waiting_passenger(r)
         Car-->>Sim: Schedule movement / arrival events
     end
 
     Note over Car,Sim: Elevator reaches scheduled stop floor f
     Car-->>Sim: DOOR_OPENED at t_open = t_arr + door_open_s
-    Sim->>Car: alight_passengers(f) then board_passengers(f)
-    Sim->>Log: record(DROPOFF / PICKUP, t=t_open, floor=f)
+    Sim->>Car: _handle_door_opened (alight then board at f)
+    Sim->>Log: record_dropoff / record_pickup (t=t_open, floor=f)
     alt Waiting passenger cannot fit (capacity/weight full)
         Sim->>Sim: Emit retry Request (base_id_retryK) at t_open
         Sim->>Alg: allocate(RetryRequest)

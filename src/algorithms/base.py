@@ -150,6 +150,7 @@ class ShadowElevator:
         Output:
             None: Updates floor, queue, direction, sensor load, and active passengers.
         """
+        prev_floor = self.current_floor
         self.current_floor = state.floor
         self.last_update_time_s = state.time_s
         self.stop_queue = list(state.queue)
@@ -169,12 +170,11 @@ class ShadowElevator:
             self.direction = DIRECTION_IDLE
             self.available_time_s = max(self.available_time_s, state.time_s)
 
-        # Reconcile active_passengers against observed queue and floor
-        if not self.stop_queue and self.onboard_persons == ZERO_INT:
-            self.active_passengers.clear()
-            return
-
+        # Reconcile active_passengers against observed queue and floor.
+        # Keep waiting passengers at state.floor during the DOOR_OPENING window
+        # (just arrived or just assigned at current floor before boarding completes).
         queued_set = set(self.stop_queue)
+        just_arrived = prev_floor != state.floor
         reconciled: list[ShadowPassenger] = []
         for pax in self.active_passengers:
             if pax.boarded:
@@ -188,7 +188,17 @@ class ShadowElevator:
                     if pax.dst in queued_set:
                         pax.boarded = True
                         reconciled.append(pax)
+                    elif (
+                        just_arrived
+                        or state.time_s
+                        <= pax.assign_time_s
+                        + self.config.door_open_s
+                        + FLOAT_TOLERANCE
+                    ):
+                        reconciled.append(pax)
                     # Otherwise passenger was dropped/retried or already completed
+                    continue
+                if not self.stop_queue and self.onboard_persons == ZERO_INT:
                     continue
                 reconciled.append(pax)
         self.active_passengers = reconciled

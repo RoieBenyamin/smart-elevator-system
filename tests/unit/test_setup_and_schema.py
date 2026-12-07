@@ -269,6 +269,23 @@ def test_schema_validates_runtime_messages(
     with pytest.raises(ValidationError):
         request_validator.validate(invalid_request)
 
+    extra_request = dict(valid_request)
+    extra_request[EXTRA_KEY_NAME] = EXTRA_KEY_VALUE
+    with pytest.raises(ValidationError):
+        request_validator.validate(extra_request)
+
+    extra_floors_validator = _build_def_validator(
+        contract_schema, constants.SCHEMA_DEF_FLOORS
+    )
+    with pytest.raises(ValidationError):
+        extra_floors_validator.validate({"min": 0, "max": 10, EXTRA_KEY_NAME: EXTRA_KEY_VALUE})
+
+    requests_csv_validator = _build_def_validator(
+        contract_schema, constants.SCHEMA_DEF_REQUESTS_CSV_ROW
+    )
+    with pytest.raises(ValidationError):
+        requests_csv_validator.validate(extra_request)
+
     valid_response: dict[str, Any] = {
         "request_id": SAMPLE_REQUEST_ID,
         "elevator_id": SAMPLE_ELEVATOR_ID,
@@ -295,6 +312,11 @@ def test_schema_validates_runtime_messages(
     with pytest.raises(ValidationError):
         state_validator.validate(non_int_floor_state)
 
+    extra_state = dict(valid_state)
+    extra_state[EXTRA_KEY_NAME] = EXTRA_KEY_VALUE
+    with pytest.raises(ValidationError):
+        state_validator.validate(extra_state)
+
     valid_output: dict[str, Any] = {
         "request_id": SAMPLE_REQUEST_ID,
         "time_s": SAMPLE_PICKUP_TIME_S,
@@ -310,3 +332,8 @@ def test_schema_validates_runtime_messages(
     invalid_output["event"] = INVALID_EVENT_NAME
     with pytest.raises(ValidationError):
         output_validator.validate(invalid_output)
+
+    extra_output = dict(valid_output)
+    extra_output[EXTRA_KEY_NAME] = EXTRA_KEY_VALUE
+    with pytest.raises(ValidationError):
+        output_validator.validate(extra_output)

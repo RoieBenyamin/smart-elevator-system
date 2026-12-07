@@ -47,6 +47,7 @@ class _MockESP32StateHolder:
         Output:
             None.
         """
+        self.lock: threading.Lock = threading.Lock()
         self.validator: ContractValidator = ContractValidator()
         self.config: Optional[SimulationConfig] = None
         self.allocator: SmartDestinationDispatchAlgorithm = (
@@ -66,7 +67,7 @@ def create_esp32_mock_app() -> FastAPI:
     """
     app = FastAPI(
         title="ESP32 Mock / Loopback Elevator Allocator",
-        version="0.6.0",
+        version="1.0.0",
     )
     holder = _MockESP32StateHolder()
 
@@ -80,12 +81,18 @@ def create_esp32_mock_app() -> FastAPI:
         Output:
             dict[str, Any]: Health status dictionary.
         """
-        return {
-            "status": "ok",
-            "mode": "esp32_mock_loopback",
-            "algorithm": ALGO_SMART_DD,
-            "initialized": holder.config is not None,
-        }
+        with holder.lock:
+            return {
+                "status": "ok",
+                "mode": "esp32_mock_loopback",
+                "algorithm": ALGO_SMART_DD,
+                "initialized": holder.config is not None,
+                "elevators": (
+                    len(holder.config.building.elevators)
+                    if holder.config is not None
+                    else 0
+                ),
+            }
 
     @app.post(ESP32_ENDPOINT_INIT)
     def esp32_init(payload: dict[str, Any]) -> dict[str, Any]:
@@ -105,14 +112,15 @@ def create_esp32_mock_app() -> FastAPI:
                 detail=str(exc),
             ) from exc
 
-        holder.config = config
-        holder.allocator = SmartDestinationDispatchAlgorithm()
-        holder.allocator.initialize(config)
-        return {
-            "status": "initialized",
-            "building": config.building.name,
-            "elevators": len(config.building.elevators),
-        }
+        with holder.lock:
+            holder.config = config
+            holder.allocator = SmartDestinationDispatchAlgorithm()
+            holder.allocator.initialize(config)
+            return {
+                "status": "initialized",
+                "building": config.building.name,
+                "elevators": len(config.building.elevators),
+            }
 
     @app.post(ESP32_ENDPOINT_ALLOCATE)
     def esp32_allocate(payload: dict[str, Any]) -> dict[str, str]:
@@ -124,21 +132,22 @@ def create_esp32_mock_app() -> FastAPI:
         Output:
             dict[str, str]: Exact {'request_id', 'elevator_id'} Response dictionary.
         """
-        if holder.config is None:
-            raise HTTPException(
-                status_code=HTTP_STATUS_BAD_REQUEST,
-                detail="ESP32 not initialized. Call POST /init first.",
-            )
-        try:
-            request = holder.validator.validate_request(payload, holder.config)
-        except ContractValidationError as exc:
-            raise HTTPException(
-                status_code=HTTP_STATUS_UNPROCESSABLE,
-                detail=str(exc),
-            ) from exc
+        with holder.lock:
+            if holder.config is None:
+                raise HTTPException(
+                    status_code=HTTP_STATUS_BAD_REQUEST,
+                    detail="ESP32 not initialized. Call POST /init first.",
+                )
+            try:
+                request = holder.validator.validate_request(payload, holder.config)
+            except ContractValidationError as exc:
+                raise HTTPException(
+                    status_code=HTTP_STATUS_UNPROCESSABLE,
+                    detail=str(exc),
+                ) from exc
 
-        response = holder.allocator.allocate(request)
-        return response.to_dict()
+            response = holder.allocator.allocate(request)
+            return response.to_dict()
 
     @app.post(ESP32_ENDPOINT_STATE)
     def esp32_state(payload: dict[str, Any]) -> dict[str, str]:
@@ -150,23 +159,24 @@ def create_esp32_mock_app() -> FastAPI:
         Output:
             dict[str, str]: Acknowledgement dictionary.
         """
-        if holder.config is None:
-            raise HTTPException(
-                status_code=HTTP_STATUS_BAD_REQUEST,
-                detail="ESP32 not initialized. Call POST /init first.",
-            )
-        try:
-            state = holder.validator.validate_elevator_state(
-                payload, holder.config
-            )
-        except ContractValidationError as exc:
-            raise HTTPException(
-                status_code=HTTP_STATUS_UNPROCESSABLE,
-                detail=str(exc),
-            ) from exc
+        with holder.lock:
+            if holder.config is None:
+                raise HTTPException(
+                    status_code=HTTP_STATUS_BAD_REQUEST,
+                    detail="ESP32 not initialized. Call POST /init first.",
+                )
+            try:
+                state = holder.validator.validate_elevator_state(
+                    payload, holder.config
+                )
+            except ContractValidationError as exc:
+                raise HTTPException(
+                    status_code=HTTP_STATUS_UNPROCESSABLE,
+                    detail=str(exc),
+                ) from exc
 
-        holder.allocator.update_state(state)
-        return {"status": "updated"}
+            holder.allocator.update_state(state)
+            return {"status": "updated"}
 
     return app
 
@@ -236,6 +246,8 @@ class RunningESP32MockServer:
         for _ in range(ESP32_MOCK_START_MAX_POLLS):
             if self._server.started:
                 return
+            if not self._thread.is_alive():
+                break
             time.sleep(ESP32_MOCK_START_POLL_S)
         raise RuntimeError(
             f"Mock ESP32 server failed to start on {self.base_url}."

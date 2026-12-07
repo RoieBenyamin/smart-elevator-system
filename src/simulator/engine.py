@@ -37,7 +37,7 @@ from src.simulator.elevator_car import (
 from src.simulator.event_queue import EventQueue, SimEvent, SimEventType
 from src.simulator.metrics_collector import MetricsCollector
 from src.simulator.protocols import ElevatorAllocatorProtocol
-from src.validation import ContractValidator
+from src.validation import ContractValidationError, ContractValidator
 
 
 @dataclass(frozen=True)
@@ -145,6 +145,11 @@ class SimulationEngine:
         used_request_ids: set[str] = set()
         for req in ordered_requests:
             self._validator.validate_request(req.to_dict(), self._config)
+            if req.request_id in used_request_ids:
+                raise ContractValidationError(
+                    f"Duplicate request_id '{req.request_id}' in request stream.",
+                    field_path="$.request_id",
+                )
             used_request_ids.add(req.request_id)
             metrics.register_initial_request(req)
             event_queue.push(
@@ -174,7 +179,6 @@ class SimulationEngine:
                     rng=rng,
                     trace_segments=trace_segments,
                     state_history=state_history,
-                    used_request_ids=used_request_ids,
                 )
             elif event.event_type == SimEventType.ELEVATOR_ARRIVAL:
                 assert event.elevator_id is not None
@@ -268,7 +272,6 @@ class SimulationEngine:
         rng: random.Random,
         trace_segments: list[AnimationSegment],
         state_history: list[ElevatorState],
-        used_request_ids: set[str],
     ) -> None:
         """
         Query the allocator for an incoming Request, enforce Rule #8, log ASSIGN,
@@ -282,11 +285,9 @@ class SimulationEngine:
             rng (random.Random): Isolated seeded RNG for boarding draws.
             trace_segments (list[AnimationSegment]): Animation trace accumulator.
             state_history (list[ElevatorState]): Emitted ElevatorState history.
-            used_request_ids (set[str]): Registry ensuring retry IDs never collide.
         Output:
             None.
         """
-        _ = used_request_ids
         request = record.request
         response = self._allocator.allocate(request)
         validated_resp = self._validator.validate_response(
@@ -311,8 +312,26 @@ class SimulationEngine:
             extra_dwell = self._sample_boarding_duration(
                 rng, car.config.boarding_time_s
             )
-            car.dwell_end_time_s = max(car.dwell_end_time_s, time_s) + extra_dwell
+            prev_dwell_end = max(car.dwell_end_time_s, time_s)
+            car.dwell_end_time_s = prev_dwell_end + extra_dwell
             car.dwell_version += VERSION_STEP
+            if car.dwell_end_time_s > prev_dwell_end + FLOAT_TOLERANCE:
+                trace_segments.append(
+                    AnimationSegment(
+                        elevator_id=car.elevator_id,
+                        start_time_s=prev_dwell_end,
+                        end_time_s=car.dwell_end_time_s,
+                        start_floor=float(car.current_floor),
+                        end_floor=float(car.current_floor),
+                        initial_speed_floors_per_s=ZERO_FLOAT,
+                        status=ElevatorStatus.BOARDING_ALIGHTING,
+                        persons=car.persons,
+                        load_kg=car.load_kg,
+                        onboard_destinations=tuple(
+                            p.request.dst for p in car.onboard
+                        ),
+                    )
+                )
             event_queue.push(
                 time_s=car.dwell_end_time_s,
                 event_type=SimEventType.DWELL_COMPLETE,
@@ -327,14 +346,10 @@ class SimulationEngine:
         defer_here = (
             car.status
             in (
-                ElevatorStatus.DOOR_OPENING,
                 ElevatorStatus.BOARDING_ALIGHTING,
                 ElevatorStatus.DOOR_CLOSING,
             )
             and car.current_floor == request.src
-            and not (
-                car.status == ElevatorStatus.DOOR_OPENING
-            )
         )
         car.rebuild_stop_queue(time_s, defer_current_floor=defer_here)
 
@@ -714,8 +729,8 @@ class SimulationEngine:
         """
         # Defer current_floor only if onboard passengers must be dropped off first
         defer_here = bool(car.onboard) and not car.can_board()
-        car.rebuild_stop_queue(time_s, defer_current_floor=defer_here)
         car.status = ElevatorStatus.IDLE
+        car.rebuild_stop_queue(time_s, defer_current_floor=defer_here)
         if car.stop_queue:
             self._dispatch_idle_car(
                 car=car,

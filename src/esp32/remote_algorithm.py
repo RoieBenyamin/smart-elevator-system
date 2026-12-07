@@ -122,11 +122,37 @@ class ESP32RemoteAlgorithm(AllocationAlgorithm):
         """
         self._client.close()
 
+    def __enter__(self) -> ESP32RemoteAlgorithm:
+        """
+        Enter context manager scope returning this remote allocator instance.
+
+        Input:
+            None.
+        Output:
+            ESP32RemoteAlgorithm: Active allocator instance.
+        """
+        return self
+
+    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        """
+        Exit context manager scope and close the HTTP connection pool.
+
+        Input:
+            exc_type (Any): Exception class if raised in block.
+            exc_val (Any): Exception value if raised in block.
+            exc_tb (Any): Exception traceback if raised in block.
+        Output:
+            None.
+        """
+        _ = (exc_type, exc_val, exc_tb)
+        self.close()
+
     def _request_json(
         self,
         method: str,
         endpoint: str,
         payload: Optional[dict[str, Any]] = None,
+        retryable: bool = True,
     ) -> dict[str, Any]:
         """
         Send an HTTP JSON request to the ESP32 with bounded retry & clean error reporting.
@@ -135,11 +161,16 @@ class ESP32RemoteAlgorithm(AllocationAlgorithm):
             method (str): HTTP method ('GET' or 'POST').
             endpoint (str): Target endpoint path (e.g., '/allocate').
             payload (Optional[dict[str, Any]]): Optional JSON request body.
+            retryable (bool): Whether transport timeouts may be retried safely
+                (False for non-idempotent POST /allocate).
         Output:
             dict[str, Any]: Parsed JSON response object from the ESP32.
         """
         last_error: Optional[Exception] = None
-        total_attempts = self._max_retries + SINGLE_PERSON_STEP
+        initial_attempt = 1
+        total_attempts = (
+            self._max_retries + initial_attempt if retryable else initial_attempt
+        )
 
         for attempt in range(total_attempts):
             try:
@@ -153,10 +184,15 @@ class ESP32RemoteAlgorithm(AllocationAlgorithm):
                         f"ESP32 {method} {endpoint} returned HTTP {resp.status_code}: "
                         f"{resp.text}"
                     )
-                return dict(resp.json())
+                parsed = resp.json()
+                if not isinstance(parsed, dict):
+                    raise RuntimeError(
+                        f"ESP32 {method} {endpoint} returned non-object JSON: {type(parsed).__name__}"
+                    )
+                return parsed
             except (httpx.TimeoutException, httpx.TransportError) as exc:
                 last_error = exc
-                if attempt + SINGLE_PERSON_STEP < total_attempts:
+                if attempt + initial_attempt < total_attempts:
                     time.sleep(ESP32_RETRY_BACKOFF_S)
                     continue
             except ValueError as exc:
@@ -209,7 +245,10 @@ class ESP32RemoteAlgorithm(AllocationAlgorithm):
             )
         payload = self._protocol.serialize_request(request, self._config)
         raw_response = self._request_json(
-            "POST", ESP32_ENDPOINT_ALLOCATE, payload=payload
+            "POST",
+            ESP32_ENDPOINT_ALLOCATE,
+            payload=payload,
+            retryable=False,
         )
         try:
             return self._protocol.parse_response(

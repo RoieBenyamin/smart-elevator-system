@@ -28,7 +28,7 @@ FLOOR_FIFTEEN: Final[int] = 15
 FLOOR_TWENTY_FIVE: Final[int] = 25
 TIME_ZERO: Final[float] = 0.0
 TIME_DURING_OPEN_DOORS: Final[float] = 2.5
-TIME_DIVERT: Final[float] = 6.0
+TIME_DIVERT: Final[float] = 11.0
 ZERO_TIME_S: Final[float] = 0.0
 HALF_SECOND_S: Final[float] = 0.5
 DOOR_OPEN_STANDARD_S: Final[float] = 2.0
@@ -230,8 +230,9 @@ def test_boarding_while_doors_open_and_midflight_diversion() -> None:
 
     # R1 calls at t=0.0 -> doors open at t=2.0, dwell runs [2.0, 4.0].
     # R2 calls at t=2.5 (while doors are open at floor 0!) -> boards immediately!
-    # Car departs floor 0 at t=8.0 toward floor 15; R3 calls at t=6.0 from floor 10 -> 15
-    # (car diverts cleanly to floor 10 before reaching floor 15).
+    # Car departs floor 0 at t=8.0 toward floor 15; R3 calls at t=11.0 while car is
+    # MOVING upward at pos=2.0 (v=1.0, braking distance=1.0 <= 8.0) -> diverts mid-flight
+    # to floor 10 before reaching floor 15!
     reqs = [
         Request(
             request_id="R1",
@@ -263,6 +264,28 @@ def test_boarding_while_doors_open_and_midflight_diversion() -> None:
         if row.request_id == "R2" and row.event == EventType.PICKUP
     )
     assert r2_pickup.time_s == pytest.approx(TIME_DURING_OPEN_DOORS)
+
+    # Verify true mid-flight diversion occurred: partial segment ending < floor 10
+    # followed by a continuation segment starting with initial_speed > 0 ending at floor 10
+    diverted_continuation = [
+        seg
+        for seg in result.trace_segments
+        if seg.initial_speed_floors_per_s > ZERO_TIME_S
+        and seg.end_floor == pytest.approx(float(FLOOR_TEN))
+    ]
+    assert diverted_continuation, "Expected a mid-flight diverted MOVING segment to floor 10."
+
+    r3_pickup = next(
+        row
+        for row in result.output_rows
+        if row.request_id == "R3" and row.event == EventType.PICKUP
+    )
+    r1_dropoff = next(
+        row
+        for row in result.output_rows
+        if row.request_id == "R1" and row.event == EventType.DROPOFF
+    )
+    assert r3_pickup.time_s < r1_dropoff.time_s
 
 
 @pytest.mark.integration

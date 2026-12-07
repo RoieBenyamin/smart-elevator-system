@@ -179,19 +179,17 @@ classDiagram
         +ElevatorStatus status
         +int current_floor
         +list~int~ stop_queue
-        +list~PassengerRecord~ onboard_passengers
-        +dict~int, list~PassengerRecord~~ waiting_passengers
-        +can_board(extra_persons: int) bool
-        +current_load_kg() float
+        +list~PassengerRecord~ onboard
+        +dict~int, list~PassengerRecord~~ waiting_by_floor
+        +can_board(extra_persons: int, extra_weight_kg: float) bool
+        +load_kg() float
         +to_elevator_state(time_s: float) ElevatorState
     }
 
     class SimulationEngine {
         -SimulationConfig _config
-        -AllocationAlgorithm _algorithm
-        -KinematicsEngine _kinematics
-        -MetricsCollector _metrics
-        -random.Random _rng
+        -ElevatorAllocatorProtocol _allocator
+        -ContractValidator _validator
         +run(requests: list~Request~) SimulationResult
     }
 
@@ -200,16 +198,17 @@ classDiagram
         +record_assign(request: Request, elevator_id: str) None
         +record_pickup(request: Request, elevator_id: str, door_open_time_s: float) None
         +record_dropoff(request: Request, elevator_id: str, door_open_time_s: float) None
-        +record_overflow_retry(original_id: str, retry_id: str) None
-        +compute_summary() SimulationSummary
+        +record_overflow_retry(root_request_id: str, retry_request_id: str) None
+        +compute_summary(elevator_metrics: tuple~ElevatorMetrics~, simulation_end_time_s: float) SimulationSummary
         +export_output_csv(path: Path) None
     }
 
     class SimulationResult {
-        +list~OutputRow~ output_rows
+        +tuple~OutputRow~ output_rows
         +SimulationSummary summary
-        +list~AnimationSegment~ trace_segments
-        +list~ElevatorState~ state_history
+        +tuple~AnimationSegment~ trace_segments
+        +tuple~ElevatorState~ state_history
+        +str output_csv_text
     }
 
     SimulationEngine *-- KinematicsEngine
@@ -343,14 +342,14 @@ classDiagram
    - Computes exact **Marginal Cost** = `new_passenger_total_journey_time + sum(existing_passengers_dropoff_delay) + idle_lobby_bias` using `KinematicsEngine`, `door_open_s`, `door_close_s`, and `boarding_time_s.mean`.
    - Actively groups passengers sharing `src` or `dst` (zero extra stop/door penalty) and incorporates `BuildingMetadata` (`building_type`, `lobby_floor`) for smart idle positioning.
    - Synchronizes shadow car state whenever `update_state(ElevatorState)` arrives.
-4. **`ESP32RemoteAlgorithm` & `ESP32MockServer`**:
+4. **`ESP32RemoteAlgorithm` & `RunningESP32MockServer`**:
    - Serializes exact `CONTRACT.md` JSON payloads (zero extra keys) to `POST /init`, `POST /allocate`, `POST /state`, and `GET /health`.
-   - `ESP32MockServer` runs a local HTTP server backed by `SmartDestinationDispatchAlgorithm` so the full network serialization/deserialization path is exercised deterministically even without physical hardware connected.
+   - `RunningESP32MockServer` (via `create_esp32_mock_app`) runs a local HTTP server backed by `SmartDestinationDispatchAlgorithm` so the full network serialization/deserialization path is exercised deterministically even without physical hardware connected.
 5. **ESP32 C++ Firmware (`firmware/`)**:
-   - `include/models.h`: Compact fixed-capacity C++ structs (`ElevatorSpec`, `ElevatorShadow`, `RequestMsg`, `ResponseMsg`, `StateMsg`) tailored for ESP32 SRAM.
-   - `include/kinematics.h`: Inline `float travel_time(float dist, float v_max, float accel)` matching Python's exact trapezoidal/triangular formula.
-   - `include/smart_dd.h` & `src/smart_dd.cpp`: `SmartDestinationDispatchAllocator` implementing the identical marginal-cost directional insertion algorithm in C++ with zero dynamic heap fragmentation.
-   - `src/main.cpp`: WiFi connection, Serial IP reporting, and `WebServer` routes (`GET /health`, `POST /init`, `POST /allocate`, `POST /state`) using `ArduinoJson`.
+   - `include/models.h`: Compact fixed-capacity C++ structs (`ElevatorSpec`, `ShadowElevator`, `RequestMsg`, `ResponseMsg`, `ElevatorStateMsg`) tailored for ESP32 SRAM.
+   - `include/kinematics.h`: Inline `float travelTime(float distance_floors, float max_speed, float acceleration)` matching Python's exact trapezoidal/triangular formula.
+   - `include/smart_dd.h` & `src/smart_dd.cpp`: `SmartDestinationDispatchAllocator` implementing the identical marginal-cost directional insertion algorithm in C++ using reusable DRAM scratch buffers (avoiding stack overflow on ESP32 `loopTask`).
+   - `src/main.cpp`: WiFi connection, Serial IP reporting, and `WebServer` routes (`GET /health`, `POST /init`, `POST /allocate`, `POST /state`) using `ArduinoJson` with strict contract input validation.
 
 ---
 
@@ -361,8 +360,11 @@ classDiagram
 | Method & Route | Input | Output | Purpose |
 |---|---|---|---|
 | `GET /` | None | `index.html` | Serves the interactive single-page Web GUI. |
+| `GET /api/health` | None | JSON health & algorithm list | Backend readiness check. |
 | `GET /api/presets` | None | JSON list of built-in validated configs | Loads `example.config.json` & preset buildings. |
-| `POST /api/validate-config` | `SimulationConfig` JSON or uploaded file | Validation status + building summary | Live contract validation feedback. |
+| `POST /api/validate-config` | `SimulationConfig` JSON payload | Validation status + building summary | Live contract validation feedback. |
+| `POST /api/upload-config` | Uploaded `config.json` multipart file | Validated config + building summary | Custom building JSON upload & validation. |
+| `POST /api/upload-requests` | Uploaded `requests.csv` + active `config_json` | Validated requests + CSV text | Custom `requests.csv` upload & Rule #6 validation. |
 | `POST /api/generate-requests` | `config`, `profile`, `count`, `duration_s`, `seed` | Sorted requests + downloadable `requests.csv` | Deterministic on-demand traffic generation. |
 | `POST /api/simulate` | `config`, `requests`, `algorithm`, optional `esp32_url` | `output_rows`, `summary` KPIs, kinematic `trace_segments`, `output_csv` | Single-algorithm simulation run. |
 | `POST /api/race` | `config`, `requests`, `algorithms` (`["fcfs","scan","smart_dd"]`) | Synchronized multi-algorithm results & comparative KPIs | Powers side-by-side **Algorithm Race** mode. |
@@ -371,4 +373,4 @@ classDiagram
 ### 5.2 Frontend Modular JS Architecture (`src/web/static/js/`)
 - `playback.js` (`PlaybackController`): Manages simulation clock `t`, `requestAnimationFrame` 60 FPS loop, Play/Pause, speed multiplier (`0.5x–20x`), timeline scrubber, and kinematic sub-floor position + door-opening-fraction easing from `trace_segments`.
 - `renderer.js` (`BuildingRenderer`): Draws multi-shaft building elevation, floor labels, elevator cabins with smooth easing, animated sliding doors, cabin load gauges, and waiting/riding/exiting passengers with destination floor badges.
-- `app.js` (`DashboardApp`): Coordinates single-run and synchronized 3-column **Algorithm Race** views, live KPI cards, step-by-step event log, config/CSV uploaders, traffic generator modal, ESP32 IP connectivity check, and `output.csv` export.
+- `app.js` (`DashboardApp`): Coordinates single-run and synchronized 3-column **Algorithm Race** views, live KPI cards, step-by-step event log, config/CSV uploaders, inline sidebar traffic generator, ESP32 base URL configuration, and `output.csv` export.

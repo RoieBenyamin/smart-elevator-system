@@ -242,12 +242,22 @@ class DashboardApp {
     this.elErrorBanner.textContent = "";
   }
 
+  _invalidateSimulationResults() {
+    this.singleResult = null;
+    this.singleTimeline = null;
+    this.raceResult = null;
+    this.raceTimelines = {};
+    this._lastRaceKpiText = {};
+    this.elBtnExportCsv.disabled = true;
+  }
+
   _applyConfig(config) {
+    this._invalidateSimulationResults();
     this.activeConfig = config;
     this.elInputSeed.value = config.seed;
     const b = config.building;
     const floorRange = Array.isArray(b.floors)
-      ? `[${b.floors[0]}..${b.floors[b.floors.length - 1]}] (${b.floors.length})`
+      ? `[${Math.min(...b.floors)}..${Math.max(...b.floors)}] (${b.floors.length})`
       : `${b.floors.min}..${b.floors.max}`;
     const elevIds = b.elevators.map((e) => e.id).join(", ");
     this.elBuildingMeta.textContent =
@@ -304,6 +314,7 @@ class DashboardApp {
         this._showError(data.detail || "Invalid requests.csv");
         return;
       }
+      this._invalidateSimulationResults();
       this.activeRequests = data.requests;
       this.activeRequestsCsv = data.requests_csv;
       this.elRequestsBadge.textContent = `${data.count} reqs`;
@@ -320,12 +331,15 @@ class DashboardApp {
     this._clearError();
     this._setStatus("Generating traffic…", true);
     try {
+      const parsedCount = parseInt(this.elInputCount.value, 10);
+      const parsedDuration = parseFloat(this.elInputDuration.value);
+      const parsedSeed = parseInt(this.elInputSeed.value, 10);
       const payload = {
         config: this.activeConfig,
         profile: this.elProfileSelect.value,
-        count: parseInt(this.elInputCount.value, 10) || 45,
-        duration_s: parseFloat(this.elInputDuration.value) || 180,
-        seed: parseInt(this.elInputSeed.value, 10),
+        count: Number.isFinite(parsedCount) && parsedCount >= 1 ? parsedCount : 45,
+        duration_s: Number.isFinite(parsedDuration) && parsedDuration >= 0 ? parsedDuration : 180,
+        seed: Number.isFinite(parsedSeed) ? parsedSeed : this.activeConfig.seed,
       };
       const resp = await fetch("/api/generate-requests", {
         method: "POST",
@@ -337,6 +351,7 @@ class DashboardApp {
         this._showError(data.detail || "Failed to generate requests");
         return;
       }
+      this._invalidateSimulationResults();
       this.activeRequests = data.requests;
       this.activeRequestsCsv = data.requests_csv;
       this.elRequestsBadge.textContent = `${data.count} reqs`;
@@ -349,11 +364,17 @@ class DashboardApp {
   }
 
   async runSingleSimulation() {
-    if (!this.activeConfig || this.activeRequests.length === 0) return;
+    if (!this.activeConfig) return;
+    if (this.activeRequests.length === 0) {
+      this._showError("Generate or upload requests.csv before running a simulation.");
+      return;
+    }
     this._clearError();
     this.mode = "single";
     this.elBtnModeSingle.classList.add("active");
+    this.elBtnModeSingle.setAttribute("aria-selected", "true");
     this.elBtnModeRace.classList.remove("active");
+    this.elBtnModeRace.setAttribute("aria-selected", "false");
     this.elSingleView.classList.remove("hidden");
     this.elRaceView.classList.add("hidden");
 
@@ -400,11 +421,17 @@ class DashboardApp {
   }
 
   async runAlgorithmRace() {
-    if (!this.activeConfig || this.activeRequests.length === 0) return;
+    if (!this.activeConfig) return;
+    if (this.activeRequests.length === 0) {
+      this._showError("Generate or upload requests.csv before starting a race.");
+      return;
+    }
     this._clearError();
     this.mode = "race";
     this.elBtnModeSingle.classList.remove("active");
+    this.elBtnModeSingle.setAttribute("aria-selected", "false");
     this.elBtnModeRace.classList.add("active");
+    this.elBtnModeRace.setAttribute("aria-selected", "true");
     this.elSingleView.classList.add("hidden");
     this.elRaceView.classList.remove("hidden");
 
@@ -478,32 +505,49 @@ class DashboardApp {
    * Build elevator load meter DOM nodes once per simulation for zero-reflow 60 FPS updates.
    */
   _initElevatorMeters(elevators) {
-    this.elMeters.innerHTML = "";
+    this.elMeters.textContent = "";
     this._meterElements.clear();
 
     for (const elev of elevators) {
       const item = document.createElement("div");
       item.className = "meter-item";
-      item.innerHTML = `
-        <div class="meter-top">
-          <div class="meter-left">
-            <span class="meter-id">${elev.id}</span>
-            <span class="meter-floor">F${elev.initial_floor}</span>
-            <span class="state-pill state-idle">Idle</span>
-          </div>
-          <span class="meter-pax">0/${elev.max_persons} pax</span>
-        </div>
-        <div class="meter-bar">
-          <div class="meter-fill" style="width:0%"></div>
-        </div>
-      `;
+
+      const top = document.createElement("div");
+      top.className = "meter-top";
+
+      const left = document.createElement("div");
+      left.className = "meter-left";
+
+      const idEl = document.createElement("span");
+      idEl.className = "meter-id";
+      idEl.textContent = elev.id;
+
+      const floorEl = document.createElement("span");
+      floorEl.className = "meter-floor";
+      floorEl.textContent = `F${elev.initial_floor}`;
+
+      const stateEl = document.createElement("span");
+      stateEl.className = "state-pill state-idle";
+      stateEl.textContent = "Idle";
+
+      left.append(idEl, floorEl, stateEl);
+
+      const paxEl = document.createElement("span");
+      paxEl.className = "meter-pax";
+      paxEl.textContent = `0/${elev.max_persons} pax`;
+
+      top.append(left, paxEl);
+
+      const bar = document.createElement("div");
+      bar.className = "meter-bar";
+      const fillEl = document.createElement("div");
+      fillEl.className = "meter-fill";
+      fillEl.style.width = "0%";
+      bar.appendChild(fillEl);
+
+      item.append(top, bar);
       this.elMeters.appendChild(item);
-      this._meterElements.set(elev.id, {
-        floorEl: item.querySelector(".meter-floor"),
-        stateEl: item.querySelector(".state-pill"),
-        paxEl: item.querySelector(".meter-pax"),
-        fillEl: item.querySelector(".meter-fill"),
-      });
+      this._meterElements.set(elev.id, { floorEl, stateEl, paxEl, fillEl });
     }
   }
 
@@ -539,12 +583,22 @@ class DashboardApp {
   _createLogRowElement(row) {
     const div = document.createElement("div");
     div.className = "log-row";
-    div.innerHTML = `
-      <span>${row.time_s.toFixed(2)}s</span>
-      <span>${row.request_id}</span>
-      <span class="ev-pill ${row.event}">${row.event}</span>
-      <span>${row.elevator_id} @ F${row.floor} (${row.src}→${row.dst})</span>
-    `;
+
+    const timeSpan = document.createElement("span");
+    timeSpan.textContent = `${row.time_s.toFixed(2)}s`;
+
+    const reqSpan = document.createElement("span");
+    reqSpan.textContent = row.request_id;
+
+    const evSpan = document.createElement("span");
+    const safeEvent = ["ASSIGN", "PICKUP", "DROPOFF"].includes(row.event) ? row.event : "";
+    evSpan.className = `ev-pill ${safeEvent}`;
+    evSpan.textContent = row.event;
+
+    const detailSpan = document.createElement("span");
+    detailSpan.textContent = `${row.elevator_id} @ F${row.floor} (${row.src}→${row.dst})`;
+
+    div.append(timeSpan, reqSpan, evSpan, detailSpan);
     return div;
   }
 
@@ -567,8 +621,9 @@ class DashboardApp {
 
     // If user scrubbed backward, rebuild cleanly up to targetCount
     if (targetCount < this.renderedLogCount) {
-      this.elEventLog.innerHTML = "";
+      this.elEventLog.textContent = "";
       this.renderedLogCount = 0;
+      this.elLogCount.textContent = `0 / ${total}`;
     }
 
     if (targetCount > this.renderedLogCount) {
@@ -597,7 +652,7 @@ class DashboardApp {
   _populateLeaderboard(leaderboard) {
     const fcfsEntry = leaderboard.find((x) => x.algorithm === "fcfs");
     const fcfsBase = fcfsEntry ? fcfsEntry.avg_total_time_s : 0;
-    this.elRaceLeaderboard.innerHTML = "";
+    this.elRaceLeaderboard.textContent = "";
 
     leaderboard.forEach((row, idx) => {
       const tr = document.createElement("tr");
@@ -609,16 +664,28 @@ class DashboardApp {
         vsFcfs = `${pct >= 0 ? "−" : "+"}${Math.abs(pct).toFixed(1)}%`;
         gainClass = pct >= 0 ? "gain-good" : "gain-bad";
       }
-      tr.innerHTML = `
-        <td>#${idx + 1}</td>
-        <td>${ALGO_LABELS[row.algorithm] || row.algorithm}</td>
-        <td><strong>${row.avg_total_time_s.toFixed(2)}s</strong></td>
-        <td>${row.avg_waiting_time_s.toFixed(2)}s</td>
-        <td>${row.avg_ride_time_s.toFixed(2)}s</td>
-        <td>${row.p95_total_time_s.toFixed(2)}s</td>
-        <td>${row.overflow_requeues}</td>
-        <td class="${gainClass}">${vsFcfs}</td>
-      `;
+
+      const addCell = (text, cls = "", bold = false) => {
+        const td = document.createElement("td");
+        if (cls) td.className = cls;
+        if (bold) {
+          const strong = document.createElement("strong");
+          strong.textContent = text;
+          td.appendChild(strong);
+        } else {
+          td.textContent = text;
+        }
+        tr.appendChild(td);
+      };
+
+      addCell(`#${idx + 1}`);
+      addCell(ALGO_LABELS[row.algorithm] || row.algorithm);
+      addCell(`${row.avg_total_time_s.toFixed(2)}s`, "", true);
+      addCell(`${row.avg_waiting_time_s.toFixed(2)}s`);
+      addCell(`${row.avg_ride_time_s.toFixed(2)}s`);
+      addCell(`${row.p95_total_time_s.toFixed(2)}s`);
+      addCell(String(row.overflow_requeues));
+      addCell(vsFcfs, gainClass);
       this.elRaceLeaderboard.appendChild(tr);
     });
 
@@ -648,9 +715,19 @@ class DashboardApp {
         renderer.render(tl.building, snap);
         const kpiEl = document.getElementById(`race-kpi-${alg}`);
         if (kpiEl) {
-          kpiEl.innerHTML =
-            `${snap.completedCount}/${tl.summary.total_requests} done<br/>` +
-            `<small>${snap.liveAvgTotalS.toFixed(1)}s avg</small>`;
+          const key = `${snap.completedCount}/${tl.summary.total_requests}|${snap.liveAvgTotalS.toFixed(1)}`;
+          if (!this._lastRaceKpiText) this._lastRaceKpiText = {};
+          if (this._lastRaceKpiText[alg] !== key) {
+            this._lastRaceKpiText[alg] = key;
+            kpiEl.textContent = "";
+            const line1 = document.createTextNode(
+              `${snap.completedCount}/${tl.summary.total_requests} done`
+            );
+            const br = document.createElement("br");
+            const small = document.createElement("small");
+            small.textContent = `${snap.liveAvgTotalS.toFixed(1)}s avg`;
+            kpiEl.append(line1, br, small);
+          }
         }
       }
     }

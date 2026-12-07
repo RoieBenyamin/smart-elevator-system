@@ -360,6 +360,12 @@ class OutputRow:
             raise ValueError("OutputRow.elevator_id must be a non-empty string.")
         if not isinstance(self.event, EventType):
             raise ValueError("OutputRow.event must be an EventType enum member.")
+        expected_floor = self.dst if self.event == EventType.DROPOFF else self.src
+        if self.floor != expected_floor:
+            raise ValueError(
+                f"OutputRow event '{self.event.value}' expects floor {expected_floor}, "
+                f"got {self.floor}."
+            )
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> OutputRow:

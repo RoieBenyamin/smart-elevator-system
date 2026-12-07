@@ -10,7 +10,7 @@ The system integrates a strict class-shared JSON/CSV contract (`CONTRACT.md`), d
 
 | # | Official Assignment Requirement (`I2SE_Exe3.docx`) | Delivered Artifact(s) |
 |---|---|---|
-| 1 | Clean, well-structured Git repository | Full modular repository, Conventional Commits, feature branching, and milestone release tags `v0.1.0`–`v1.0.0-final` |
+| 1 | Clean, well-structured Git repository | Full modular repository, Conventional Commits, feature branching, and milestone release tags `v0.1.0-design`–`v1.0.0-final` |
 | 2 | Formal definition of the online optimization problem | [docs/OPTIMIZATION_PROBLEM.md](docs/OPTIMIZATION_PROBLEM.md) |
 | 3 | High-Level Design (Simulator + Web GUI + ESP32) | [docs/HLD.md](docs/HLD.md) (with 3 Mermaid architecture & sequence diagrams) |
 | 4 | Low-Level Design (classes, methods, parameters, diagrams) | [docs/LLD.md](docs/LLD.md) (with 3 Mermaid class diagrams & car state machine) |
@@ -27,14 +27,14 @@ The system integrates a strict class-shared JSON/CSV contract (`CONTRACT.md`), d
 
 ## Headline Empirical Results (180 Simulations — 3 Buildings × 4 Profiles × 5 Seeds)
 
-Measured by the primary objective **Average Total Journey Time (`DROPOFF - ASSIGN`)**:
+Measured by the primary objective **Average End-to-End Total Journey Time (`DROPOFF - ASSIGN`)**:
 
 | Building | FCFS (s) | SCAN (s) | Smart DD (s) | Smart DD vs. FCFS | Smart DD vs. SCAN |
 |---|---:|---:|---:|---:|---:|
-| **Destination Dispatch Tower (4 Cars)** | 91.22 | 82.67 | **71.53** | **+21.6% faster** | **+13.5% faster** |
-| **Skyline Express Tower (3 Zoned Cars)** | 108.95 | 105.37 | **100.79** | **+7.5% faster** | **+4.3% faster** |
-| **Ariel Tower (`example.config.json`)** | 157.49 | 157.27 | **155.07** | **+1.5% faster** | **+1.4% faster** |
-| **Overall Macro-Average (12 Scenarios)** | **119.22** | **115.10** | **109.13** | **+8.5% faster** | **+5.2% faster** |
+| **Destination Dispatch Tower (4 Cars)** | 87.21 | 82.23 | **67.64** | **+22.4% faster** | **+17.7% faster** |
+| **Skyline Express Tower (3 Zoned Cars)** | 109.59 | 106.57 | **100.61** | **+8.2% faster** | **+5.6% faster** |
+| **Ariel Tower (`example.config.json`)** | 177.50 | 184.11 | **175.68** | **+1.0% faster** | **+4.6% faster** |
+| **Overall Macro-Average (12 Scenarios)** | **124.76** | **124.30** | **114.64** | **+8.1% faster** | **+7.8% faster** |
 
 See [docs/RESULTS.md](docs/RESULTS.md) for the complete 12-scenario breakdown, Wait vs. Ride trade-off analysis, P95 tail latency tables, and Mermaid chart.
 
@@ -134,7 +134,7 @@ python main.py esp32-mock --host 127.0.0.1 --port 8081
 python main.py simulate --config contracts/examples/example.config.json --requests output/requests.csv --output output/esp32_output.csv --algorithm esp32 --esp32-url http://127.0.0.1:8081
 ```
 
-- **Connect via Web GUI**: With Terminal 1 running, launch the Web GUI (`python main.py web`), select **ESP32 Remote Controller (WiFi HTTP)**, enter `http://127.0.0.1:8081`, and click **Run Simulation**.
+- **Connect via Web GUI**: With Terminal 1 running, launch the Web GUI (`python main.py web`), select **ESP32 Remote (WiFi HTTP)**, enter `http://127.0.0.1:8081`, and click **Run Simulation**.
 - **Connect to Physical ESP32 Hardware**: Flash `firmware/` onto your ESP32 board and read its WiFi IP from the Serial Monitor (see [firmware/README.md](firmware/README.md)), then pass `--esp32-url http://<ESP32_IP>` to the CLI command above or enter `http://<ESP32_IP>` in the Web GUI.
 
 ### Option 4: Automated Test Suite

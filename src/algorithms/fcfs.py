@@ -54,7 +54,7 @@ class FCFSAlgorithm(AllocationAlgorithm):
             float: Estimated completion timestamp at request.dst in seconds.
         """
         cfg = shadow.config
-        current_t = max(request.time_s, shadow.available_time_s)
+        current_t = max(request.time_s, shadow.last_update_time_s)
         current_floor = shadow.current_floor
         stop_service_s = (
             cfg.door_open_s + cfg.boarding_time_s.mean + cfg.door_close_s

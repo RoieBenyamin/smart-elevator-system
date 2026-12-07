@@ -28,7 +28,7 @@ class SmartDestinationDispatchAllocator {
       int elevator_count,
       const BuildingMetaSpec& metadata);
 
-  void updateState(const ElevatorStateMsg& state);
+  bool updateState(const ElevatorStateMsg& state);
 
   ResponseMsg allocate(const RequestMsg& request);
 

@@ -68,9 +68,9 @@ void SmartDestinationDispatchAllocator::computeExclusiveFloorCounts() {
   }
 }
 
-void SmartDestinationDispatchAllocator::updateState(const ElevatorStateMsg& state) {
+bool SmartDestinationDispatchAllocator::updateState(const ElevatorStateMsg& state) {
   if (!initialized_) {
-    return;
+    return false;
   }
 
   for (int i = 0; i < elevator_count_; ++i) {
@@ -79,6 +79,7 @@ void SmartDestinationDispatchAllocator::updateState(const ElevatorStateMsg& stat
       continue;
     }
 
+    int prev_floor = s.current_floor;
     s.current_floor = state.floor;
     s.last_update_time_s = state.time_s;
     s.stop_queue_count =
@@ -104,11 +105,7 @@ void SmartDestinationDispatchAllocator::updateState(const ElevatorStateMsg& stat
       s.direction = DIRECTION_IDLE;
     }
 
-    if (s.stop_queue_count == 0 && s.onboard_persons == 0) {
-      s.active_passenger_count = 0;
-      return;
-    }
-
+    bool just_arrived = (prev_floor != state.floor);
     int write_idx = 0;
     for (int p = 0; p < s.active_passenger_count; ++p) {
       ShadowPassenger pax = s.active_passengers[p];
@@ -125,15 +122,23 @@ void SmartDestinationDispatchAllocator::updateState(const ElevatorStateMsg& stat
           if (s.queueContains(pax.dst)) {
             pax.boarded = true;
             s.active_passengers[write_idx++] = pax;
+          } else if (just_arrived ||
+                     state.time_s <=
+                         pax.assign_time_s + s.spec.door_open_s + FLOAT_TOLERANCE) {
+            s.active_passengers[write_idx++] = pax;
           }
+          continue;
+        }
+        if (s.stop_queue_count == 0 && s.onboard_persons == 0) {
           continue;
         }
         s.active_passengers[write_idx++] = pax;
       }
     }
     s.active_passenger_count = write_idx;
-    return;
+    return true;
   }
+  return false;
 }
 
 void SmartDestinationDispatchAllocator::chooseNextLookStop(
@@ -441,6 +446,19 @@ ResponseMsg SmartDestinationDispatchAllocator::allocate(const RequestMsg& reques
     return resp;
   }
 
+  // Sort eligible indices lexicographically by elevator ID (matches Python parity)
+  for (int a = 0; a < eligible_count - 1; ++a) {
+    for (int b = a + 1; b < eligible_count; ++b) {
+      if (std::strcmp(
+              shadows_[eligible_indices[b]].spec.id,
+              shadows_[eligible_indices[a]].spec.id) < 0) {
+        int tmp = eligible_indices[a];
+        eligible_indices[a] = eligible_indices[b];
+        eligible_indices[b] = tmp;
+      }
+    }
+  }
+
   int best_idx = eligible_indices[0];
   float best_cost = INFINITE_COST;
   best_rollout_buf_.visited_count = 0;
@@ -506,12 +524,7 @@ ResponseMsg SmartDestinationDispatchAllocator::allocate(const RequestMsg& reques
     float total_cost = new_journey + (MARGINAL_DELAY_WEIGHT * existing_delay) +
                        overflow_penalty + adjustment;
 
-    bool better =
-        (total_cost < best_cost) ||
-        (std::fabs(total_cost - best_cost) <= FLOAT_TOLERANCE &&
-         std::strcmp(shadows_[idx].spec.id, shadows_[best_idx].spec.id) < 0);
-
-    if (better) {
+    if (total_cost < best_cost) {
       best_cost = total_cost;
       best_idx = idx;
       best_rollout_buf_ = candidate_buf_;

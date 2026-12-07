@@ -16,7 +16,6 @@ from src.constants import (
     PERCENTAGE_SCALE,
     RACE_DEFAULT_ALGORITHMS,
     ZERO_FLOAT,
-    ZERO_INT,
 )
 from src.generator import RequestGenerator, TrafficProfile
 from src.simulator.engine import SimulationEngine
@@ -120,6 +119,8 @@ class BenchmarkRunner:
         Output:
             None.
         """
+        if not seeds:
+            raise ValueError("BenchmarkRunner requires at least one seed.")
         self._seeds: tuple[int, ...] = seeds
         self._request_count: int = request_count
         self._duration_s: float = duration_s
@@ -168,7 +169,7 @@ class BenchmarkRunner:
                             allocator=AlgorithmFactory.create(alg),
                             validator=self._validator,
                         ).run(requests).summary
-                        accum[alg]["total"] += summary.avg_total_time_s
+                        accum[alg]["total"] += summary.avg_end_to_end_passenger_time_s
                         accum[alg]["wait"] += summary.avg_waiting_time_s
                         accum[alg]["ride"] += summary.avg_ride_time_s
                         accum[alg]["p95"] += summary.p95_total_time_s
@@ -226,10 +227,29 @@ class BenchmarkRunner:
                 f"{scan.total_overflow_requeues}/"
                 f"{smart.total_overflow_requeues}"
             )
+            best_val = min(
+                fcfs.avg_total_time_s,
+                scan.avg_total_time_s,
+                smart.avg_total_time_s,
+            )
+            fcfs_cell = (
+                f"**{fcfs.avg_total_time_s:.2f}**"
+                if fcfs.avg_total_time_s == best_val
+                else f"{fcfs.avg_total_time_s:.2f}"
+            )
+            scan_cell = (
+                f"**{scan.avg_total_time_s:.2f}**"
+                if scan.avg_total_time_s == best_val
+                else f"{scan.avg_total_time_s:.2f}"
+            )
+            smart_cell = (
+                f"**{smart.avg_total_time_s:.2f}**"
+                if smart.avg_total_time_s == best_val
+                else f"{smart.avg_total_time_s:.2f}"
+            )
             lines.append(
                 f"| {item.building_name} | `{item.profile}` | "
-                f"{fcfs.avg_total_time_s:.2f} | {scan.avg_total_time_s:.2f} | "
-                f"**{smart.avg_total_time_s:.2f}** | "
+                f"{fcfs_cell} | {scan_cell} | {smart_cell} | "
                 f"{gain_fcfs:+.1f}% | {gain_scan:+.1f}% | {retries_str} |"
             )
 
@@ -274,5 +294,4 @@ class BenchmarkRunner:
                 f"**{tot_r_fcfs}/{tot_r_scan}/{tot_r_smart}** |"
             )
 
-        _ = ZERO_INT
         return "\n".join(lines)

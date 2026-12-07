@@ -116,7 +116,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="Smart Elevator Allocation System",
         description="Interactive 60 FPS Elevator Simulator, Destination Dispatch Optimizer & Algorithm Race UI",
-        version="0.5.0",
+        version="1.0.0",
     )
     validator = ContractValidator()
 
@@ -206,7 +206,13 @@ def create_app() -> FastAPI:
         Output:
             dict[str, Any]: Validated config dictionary and summary metadata.
         """
-        raw_bytes = await file.read()
+        max_upload_bytes = 5 * 1024 * 1024
+        raw_bytes = await file.read(max_upload_bytes + 1)
+        if len(raw_bytes) > max_upload_bytes:
+            raise HTTPException(
+                status_code=HTTP_STATUS_BAD_REQUEST,
+                detail="Uploaded config.json exceeds 5 MB size limit.",
+            )
         try:
             parsed = json.loads(raw_bytes.decode(CSV_ENCODING))
             config = validator.validate_config_dict(parsed)
@@ -244,7 +250,13 @@ def create_app() -> FastAPI:
         Output:
             dict[str, Any]: Validated request list and CSV text.
         """
-        raw_bytes = await file.read()
+        max_upload_bytes = 5 * 1024 * 1024
+        raw_bytes = await file.read(max_upload_bytes + 1)
+        if len(raw_bytes) > max_upload_bytes:
+            raise HTTPException(
+                status_code=HTTP_STATUS_BAD_REQUEST,
+                detail="Uploaded config.json exceeds 5 MB size limit.",
+            )
         try:
             config = validator.validate_config_dict(json.loads(config_json))
             csv_text = raw_bytes.decode(CSV_ENCODING)
@@ -355,11 +367,20 @@ def create_app() -> FastAPI:
                 validator=validator,
             )
             result = engine.run(requests)
+        except ContractValidationError as exc:
+            raise HTTPException(
+                status_code=HTTP_STATUS_UNPROCESSABLE,
+                detail=str(exc),
+            ) from exc
         except RuntimeError as exc:
             raise HTTPException(
                 status_code=HTTP_STATUS_BAD_GATEWAY,
                 detail=str(exc),
             ) from exc
+        finally:
+            close_fn = getattr(allocator, "close", None)
+            if callable(close_fn):
+                close_fn()
 
         return _serialize_simulation_result(result, config)
 
@@ -380,10 +401,11 @@ def create_app() -> FastAPI:
                 validator.validate_request(item, config)
                 for item in payload.requests
             ]
-            if not payload.algorithms:
+            unique_algos = list(dict.fromkeys(payload.algorithms))
+            if not unique_algos:
                 raise ValueError("Race mode requires at least one algorithm.")
             allocators = [
-                AlgorithmFactory.create(name) for name in payload.algorithms
+                AlgorithmFactory.create(name) for name in unique_algos
             ]
         except (ContractValidationError, ValueError) as exc:
             raise HTTPException(
@@ -396,12 +418,27 @@ def create_app() -> FastAPI:
         leaderboard: list[dict[str, Any]] = []
 
         for allocator in allocators:
-            engine = SimulationEngine(
-                config=config,
-                allocator=allocator,
-                validator=validator,
-            )
-            result = engine.run(requests)
+            try:
+                engine = SimulationEngine(
+                    config=config,
+                    allocator=allocator,
+                    validator=validator,
+                )
+                result = engine.run(requests)
+            except ContractValidationError as exc:
+                raise HTTPException(
+                    status_code=HTTP_STATUS_UNPROCESSABLE,
+                    detail=str(exc),
+                ) from exc
+            except RuntimeError as exc:
+                raise HTTPException(
+                    status_code=HTTP_STATUS_BAD_GATEWAY,
+                    detail=str(exc),
+                ) from exc
+            finally:
+                close_fn = getattr(allocator, "close", None)
+                if callable(close_fn):
+                    close_fn()
             serialized = _serialize_simulation_result(result, config)
             runs[allocator.name] = serialized
             max_end_time_s = max(

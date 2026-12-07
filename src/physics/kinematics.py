@@ -8,7 +8,6 @@ from dataclasses import dataclass
 from src.constants import (
     BRAKING_DISTANCE_FACTOR,
     DIRECTION_DOWN,
-    DIRECTION_IDLE,
     DIRECTION_UP,
     FLOAT_TOLERANCE,
     HALF_FACTOR,
@@ -63,13 +62,13 @@ class KinematicsEngine:
         Output:
             None: Raises ValueError if either parameter is non-positive.
         """
-        if max_speed <= ZERO_FLOAT:
+        if not math.isfinite(max_speed) or max_speed <= ZERO_FLOAT:
             raise ValueError(
-                f"max_speed_floors_per_s must be > 0, got {max_speed}."
+                f"max_speed_floors_per_s must be finite and > 0, got {max_speed}."
             )
-        if acceleration <= ZERO_FLOAT:
+        if not math.isfinite(acceleration) or acceleration <= ZERO_FLOAT:
             raise ValueError(
-                f"acceleration_floors_per_s2 must be > 0, got {acceleration}."
+                f"acceleration_floors_per_s2 must be finite and > 0, got {acceleration}."
             )
 
     @classmethod
@@ -279,6 +278,12 @@ class KinematicsEngine:
 
         direction = DIRECTION_UP if delta > ZERO_FLOAT else DIRECTION_DOWN
         v0 = min(abs(initial_speed), max_speed)
+        d_brake = cls.braking_distance(v0, acceleration)
+        if distance + FLOAT_TOLERANCE < d_brake:
+            raise ValueError(
+                f"Cannot stop within distance {distance:.4f} floors from "
+                f"initial speed {v0:.4f} (braking distance={d_brake:.4f})."
+            )
         d_trap = (
             BRAKING_DISTANCE_FACTOR * (max_speed**SQUARE_EXPONENT)
             - (v0**SQUARE_EXPONENT)
@@ -343,10 +348,8 @@ class KinematicsEngine:
         position = start_floor + direction * min(traveled, distance)
         if direction == DIRECTION_UP:
             last_passed = int(math.floor(position + FLOAT_TOLERANCE))
-        elif direction == DIRECTION_DOWN:
-            last_passed = int(math.ceil(position - FLOAT_TOLERANCE))
         else:
-            last_passed = int(round(position))
+            last_passed = int(math.ceil(position - FLOAT_TOLERANCE))
 
         return MotionSample(
             position_floor=position,

@@ -69,9 +69,9 @@ def _parse_strict_csv_int(raw: str, field_name: str, row_label: str) -> int:
         int: Parsed integer value.
     """
     stripped = raw.strip()
-    if not stripped:
+    if not stripped or "_" in stripped:
         raise ContractValidationError(
-            f"Empty integer value for column '{field_name}'.",
+            f"Invalid integer '{raw}' for column '{field_name}'.",
             field_path=row_label,
         )
     try:
@@ -385,9 +385,15 @@ class ContractValidator:
                 field_path="$.elevator_id",
             ) from exc
 
-        if not config.building.floors.contains(data["floor"]):
+        floor_val: int = data["floor"]
+        if not (
+            config.building.floors.min_floor
+            <= floor_val
+            <= config.building.floors.max_floor
+        ):
             raise ContractValidationError(
-                f"ElevatorState floor ({data['floor']}) is outside building floors.",
+                f"ElevatorState floor ({floor_val}) is outside building floor bounds "
+                f"[{config.building.floors.min_floor}, {config.building.floors.max_floor}].",
                 field_path="$.floor",
             )
 
@@ -416,17 +422,24 @@ class ContractValidator:
             OutputRow: Validated OutputRow domain model.
         """
         self._schema_validator.validate(data, SCHEMA_DEF_OUTPUT_CSV_ROW)
-        row = OutputRow.from_dict(data)
-
+        if data["src"] == data["dst"]:
+            raise SemanticRuleError(
+                message=f"OutputRow src ({data['src']}) and dst ({data['dst']}) must differ.",
+                rule_number=RULE_REQUEST_VALID_SERVABLE_TRIP,
+                field_path="$.dst",
+            )
         expected_floor = (
-            row.dst if row.event == EventType.DROPOFF else row.src
+            data["dst"]
+            if data["event"] == EventType.DROPOFF.value
+            else data["src"]
         )
-        if row.floor != expected_floor:
+        if data["floor"] != expected_floor:
             raise ContractValidationError(
-                f"OutputRow event '{row.event.value}' expects floor {expected_floor}, "
-                f"got {row.floor}.",
+                f"OutputRow event '{data['event']}' expects floor {expected_floor}, "
+                f"got {data['floor']}.",
                 field_path="$.floor",
             )
+        row = OutputRow.from_dict(data)
 
         if config is not None:
             try:
@@ -576,6 +589,34 @@ class ContractValidator:
                         raw_row[COL_FLOOR], "floor", row_label
                     ),
                 }
-                rows.append(self.validate_output_row(payload, config=config))
+                validated_row = self.validate_output_row(payload, config=config)
+                rows.append(validated_row)
+
+        # Verify per-request lifecycle chronology (ASSIGN <= PICKUP <= DROPOFF) and no duplicate events
+        seen_events: dict[tuple[str, EventType], float] = {}
+        for row in rows:
+            key = (row.request_id, row.event)
+            if key in seen_events:
+                raise ContractValidationError(
+                    f"Duplicate {row.event.value} event for request_id '{row.request_id}'.",
+                    field_path="$.event",
+                )
+            seen_events[key] = row.time_s
+
+        request_ids = {row.request_id for row in rows}
+        for req_id in request_ids:
+            t_assign = seen_events.get((req_id, EventType.ASSIGN))
+            t_pickup = seen_events.get((req_id, EventType.PICKUP))
+            t_dropoff = seen_events.get((req_id, EventType.DROPOFF))
+            if t_assign is not None and t_pickup is not None and t_pickup < t_assign:
+                raise ContractValidationError(
+                    f"Output CSV chronology violated for '{req_id}': PICKUP ({t_pickup}) < ASSIGN ({t_assign}).",
+                    field_path="$.time_s",
+                )
+            if t_pickup is not None and t_dropoff is not None and t_dropoff < t_pickup:
+                raise ContractValidationError(
+                    f"Output CSV chronology violated for '{req_id}': DROPOFF ({t_dropoff}) < PICKUP ({t_pickup}).",
+                    field_path="$.time_s",
+                )
 
         return rows

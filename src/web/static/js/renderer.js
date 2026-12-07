@@ -66,6 +66,7 @@ class BuildingRenderer {
 
     // Draw floor slabs, labels & lobby highlight
     const floorFontPx = Math.max(8, Math.min(11, Math.floor(floorH * 0.56)));
+    const labelStride = floorH < 10 ? Math.ceil(11 / Math.max(1, floorH)) : 1;
     ctx.font = `600 ${floorFontPx}px "JetBrains Mono", monospace`;
     ctx.textBaseline = "middle";
     for (let fl = minFloor; fl <= maxFloor; fl++) {
@@ -84,20 +85,22 @@ class BuildingRenderer {
       ctx.lineTo(width, y + floorH);
       ctx.stroke();
 
-      ctx.fillStyle = isLobby ? "#fbbf24" : "#94a3b8";
-      ctx.textAlign = "right";
-      const label = isLobby ? `L${fl}` : `F${fl}`;
-      ctx.fillText(label, labelColW - 6, y + floorH * 0.5);
+      if (isLobby || fl === minFloor || fl === maxFloor || (fl - minFloor) % labelStride === 0) {
+        ctx.fillStyle = isLobby ? "#fbbf24" : "#94a3b8";
+        ctx.textAlign = "right";
+        const label = isLobby ? `L${fl}` : `F${fl}`;
+        ctx.fillText(label, labelColW - 6, y + floorH * 0.5);
+      }
     }
 
     // Draw elevator shafts & express skip indicators
     const carCount = building.elevators.length;
     const shaftSlotW = shaftsW / Math.max(1, carCount);
-    const shaftPadX = Math.max(3, Math.min(10, shaftSlotW * 0.13));
+    const shaftPadX = Math.max(1, Math.min(10, shaftSlotW * 0.13));
 
     building.elevators.forEach((elev, idx) => {
       const sx = shaftsX + idx * shaftSlotW + shaftPadX;
-      const sw = Math.max(22, shaftSlotW - shaftPadX * 2);
+      const sw = Math.max(8, shaftSlotW - shaftPadX * 2);
       const servedSet = new Set(elev.floors);
 
       // Shaft background

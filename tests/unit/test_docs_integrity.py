@@ -123,8 +123,8 @@ def test_required_design_docs_exist_and_are_non_empty() -> None:
 @pytest.mark.unit
 def test_design_docs_contain_required_sections_and_concepts() -> None:
     """
-    Verify OPTIMIZATION_PROBLEM.md, HLD.md, LLD.md, and TESTING.md include all
-    required formal concepts, contract alignment, and architecture diagrams.
+    Verify OPTIMIZATION_PROBLEM.md, HLD.md, LLD.md, TESTING.md, and RESULTS.md
+    include all required formal concepts, contract alignment, and architecture diagrams.
 
     Input:
         None.
@@ -185,7 +185,10 @@ def test_relative_markdown_links_resolve_to_existing_files() -> None:
     Output:
         None: Raises AssertionError if any relative Markdown link is broken.
     """
-    markdown_files: list[Path] = [PROJECT_ROOT / "README.md"] + [
+    markdown_files: list[Path] = [
+        PROJECT_ROOT / "README.md",
+        PROJECT_ROOT / "firmware" / "README.md",
+    ] + [
         DOCS_DIR / name for name in REQUIRED_DESIGN_DOCS
     ]
     for md_path in markdown_files:

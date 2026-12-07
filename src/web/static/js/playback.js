@@ -121,6 +121,15 @@ class SimulationTimeline {
       if (row.event === "DROPOFF") rec.dropoff_t = row.time_s;
     }
     this.passengers = Array.from(byReq.values());
+    // Link unfulfilled requests (R1) to their retry assignment timestamp (R1_retry1)
+    for (const p of this.passengers) {
+      if (p.pickup_t === null) {
+        const retryRec = byReq.get(`${p.request_id}_retry1`);
+        if (retryRec && retryRec.assign_t !== null) {
+          p.retry_assign_t = retryRec.assign_t;
+        }
+      }
+    }
   }
 
   /**
@@ -190,7 +199,12 @@ class SimulationTimeline {
       if (p.assign_t === null || timeS < p.assign_t) continue;
 
       if (p.pickup_t === null) {
-        // Unfulfilled original request replaced by a Section-9 retry; show briefly until next retry
+        // Unfulfilled original request replaced by a Section-9 retry:
+        // keep passenger visible on landing until the retry request is assigned
+        if (p.retry_assign_t === undefined || timeS < p.retry_assign_t) {
+          if (!waitingByFloor.has(p.src)) waitingByFloor.set(p.src, []);
+          waitingByFloor.get(p.src).push(p);
+        }
         continue;
       }
 
@@ -267,7 +281,7 @@ class PlaybackController {
     this._lastWallMs = performance.now();
     const tick = (nowMs) => {
       if (!this.playing) return;
-      const dtWall = (nowMs - this._lastWallMs) / 1000;
+      const dtWall = Math.min(0.1, Math.max(0, (nowMs - this._lastWallMs) / 1000));
       this._lastWallMs = nowMs;
       this.currentTimeS += dtWall * this.speed;
       if (this.currentTimeS >= this.durationS) {

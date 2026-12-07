@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import math
 import random
 from pathlib import Path
 from typing import Optional
@@ -139,9 +140,9 @@ class RequestGenerator:
             raise ValueError(
                 f"Request count must be >= {MIN_REQUEST_COUNT}, got {count}."
             )
-        if duration_s < MIN_VALID_TIME_S:
+        if not math.isfinite(duration_s) or duration_s < MIN_VALID_TIME_S:
             raise ValueError(
-                f"Simulation duration_s must be >= {MIN_VALID_TIME_S}, got {duration_s}."
+                f"Simulation duration_s must be finite and >= {MIN_VALID_TIME_S}, got {duration_s}."
             )
 
         rng = random.Random(self._seed)
@@ -190,7 +191,13 @@ class RequestGenerator:
         Output:
             None: Writes requests.csv sorted by (time_s, request_id) to disk.
         """
-        ordered = sorted(requests, key=lambda req: (req.time_s, req.request_id))
+        ordered = sorted(
+            requests,
+            key=lambda req: (
+                round(req.time_s, CSV_TIME_DECIMAL_PLACES),
+                req.request_id,
+            ),
+        )
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("w", encoding=CSV_ENCODING, newline=CSV_NEWLINE) as csv_file:
             writer = csv.writer(csv_file, delimiter=CSV_DELIMITER)
