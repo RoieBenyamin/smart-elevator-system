@@ -212,7 +212,14 @@ VALID_ALGORITHM_NAMES: Final[frozenset[str]] = frozenset(
 )
 
 INFINITE_COST: Final[float] = float("inf")
-IDLE_LOBBY_BIAS_WEIGHT: Final[float] = 0.05
+IDLE_LOBBY_BIAS_WEIGHT: Final[float] = 0.5
+CAPACITY_OVERFLOW_PENALTY_S: Final[float] = 10000.0
+MARGINAL_DELAY_WEIGHT: Final[float] = 1.0
+SHARED_DESTINATION_BONUS_S: Final[float] = 1.5
+ADJACENT_DESTINATION_BONUS_S: Final[float] = 0.75
+ADJACENT_FLOOR_SPAN: Final[int] = 1
+ZONE_EXCLUSIVITY_WEIGHT_S: Final[float] = 0.25
+MAX_ROLLOUT_ITERATIONS: Final[int] = 200
 
 # ==============================================================================
 # ESP32 WiFi HTTP/JSON Protocol

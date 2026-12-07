@@ -7,8 +7,9 @@ import sys
 from pathlib import Path
 from typing import Optional
 
+from src.algorithms import AlgorithmFactory
 from src.constants import (
-    ALGO_SIMPLE_ROUND_ROBIN,
+    ALGO_SMART_DD,
     CLI_EXIT_ERROR,
     CLI_EXIT_OK,
     CSV_ENCODING,
@@ -19,7 +20,7 @@ from src.constants import (
     VALID_TRAFFIC_PROFILES,
 )
 from src.generator import RequestGenerator, TrafficProfile
-from src.simulator import SimpleRoundRobinAllocator, SimulationEngine
+from src.simulator import SimulationEngine
 from src.validation import ContractValidationError, ContractValidator
 
 
@@ -68,7 +69,7 @@ def _handle_simulate(args: argparse.Namespace) -> int:
     config = validator.validate_config_file(Path(args.config))
     requests = validator.validate_requests_csv(Path(args.requests), config)
 
-    allocator = SimpleRoundRobinAllocator()
+    allocator = AlgorithmFactory.create(args.algorithm)
     engine = SimulationEngine(
         config=config,
         allocator=allocator,
@@ -179,8 +180,8 @@ def build_parser() -> argparse.ArgumentParser:
     sim_parser.add_argument(
         "--algorithm",
         type=str,
-        choices=[ALGO_SIMPLE_ROUND_ROBIN],
-        default=ALGO_SIMPLE_ROUND_ROBIN,
+        choices=list(AlgorithmFactory.list_available()),
+        default=ALGO_SMART_DD,
         help="Allocation algorithm to run.",
     )
     sim_parser.set_defaults(handler=_handle_simulate)
