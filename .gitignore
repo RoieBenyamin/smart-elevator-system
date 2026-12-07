@@ -221,3 +221,17 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# PlatformIO / ESP32 Firmware build outputs
+firmware/.pio/
+.pio/
+firmware/.vscode/
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+
+# Generated runtime simulation outputs
+output/
+*.tmp.csv
+
