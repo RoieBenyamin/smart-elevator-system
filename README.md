@@ -1,0 +1,112 @@
+# Smart Elevator Allocation System
+
+End-to-End Smart Elevator Allocation System built for **Introduction to Software Engineering (OOP/OOD — Assignment 3, Ariel University)** by **Ilay** and **Roie**.
+
+The system implements a strict shared class contract (`CONTRACT.md`), deterministic traffic generation, an exact continuous-kinematics discrete-event simulator, real-time online destination-dispatch allocation algorithms (FCFS, SCAN, Smart Destination Dispatch), an ESP32 WiFi microcontroller bridge & C++ firmware, and an interactive 60 FPS Web Visualization GUI with synchronized Algorithm Race mode.
+
+---
+
+## Core Objectives & Contract Alignment
+
+- **Optimization Objective**: Minimize passenger **Total Journey Time** (`DROPOFF - ASSIGN`), decomposed into Waiting Time (`PICKUP - ASSIGN`) and Ride Time (`DROPOFF - PICKUP`).
+- **Strict Shared Contract**: 100% compliance with [contracts/CONTRACT.md](contracts/CONTRACT.md) and [contracts/elevator-contract.schema.json](contracts/elevator-contract.schema.json) (Draft 2020-12, `additionalProperties: false` everywhere) plus all **8 Section-13 semantic rules**.
+- **Locked-Down Contract Semantics**:
+  1. **Full-Elevator Re-Request (Section 9)**: When an assigned elevator arrives at capacity (`max_persons` or `max_weight_kg`), the passenger emits a new request with a deterministic retry ID (`<base_id>_retry<n>`, e.g. `R1_retry1`) protected by a configurable max-retry guard.
+  2. **`output.csv` Event Timestamps (Section 12)**: `PICKUP` and `DROPOFF` are recorded at the exact moment doors finish opening (`door_open_s`), so all passengers served at the same stop share `(elevator_id, floor, time_s)`.
+  3. **`ElevatorState.floor` (Section 8)**: Strictly an integer (`int`) reporting the last passed floor while moving; continuous sub-floor interpolation belongs strictly to the Web GUI layer.
+  4. **Strict Payload Hygiene**: Zero extra JSON keys anywhere in configs, requests, responses, state updates, or CSV outputs.
+
+---
+
+## Project Structure
+
+```text
+smart-elevator-system/
+├── contracts/
+│   ├── CONTRACT.md                      # Canonical class contract specification
+│   ├── elevator-contract.schema.json    # JSON Schema (Draft 2020-12)
+│   └── examples/
+│       └── example.config.json          # Verified Ariel Tower reference configuration
+├── docs/                                # Formal design, testing & benchmark documentation
+│   ├── OPTIMIZATION_PROBLEM.md          # Mathematical problem formulation (Issue #2)
+│   ├── HLD.md                           # High-Level Design & Mermaid diagrams (Issue #2)
+│   ├── LLD.md                           # Low-Level Design & class diagrams (Issue #2)
+│   ├── TESTING.md                       # Dedicated Testing Strategy & matrices (Issue #10)
+│   └── RESULTS.md                       # Empirical benchmarks & conclusions (Issue #11)
+├── firmware/                            # ESP32 C++ PlatformIO firmware (Issue #9)
+│   ├── include/
+│   └── src/
+├── src/
+│   ├── constants.py                     # All named system constants (zero magic numbers)
+│   ├── models/                          # Domain data models matching CONTRACT.md $defs
+│   ├── validation/                      # JSON Schema + all 8 Section-13 semantic validators
+│   ├── physics/                         # Exact trapezoidal/triangular kinematics engine
+│   ├── generator/                       # Deterministic seeded requests.csv generator
+│   ├── simulator/                       # Discrete-event elevator simulation engine
+│   ├── algorithms/                      # Strategy Pattern: FCFS, SCAN, Smart DD
+│   ├── esp32/                           # WiFi HTTP/JSON remote allocator & loopback mock
+│   └── web/                             # FastAPI backend + 60 FPS Canvas/SVG Web GUI
+├── tests/
+│   ├── conftest.py                      # Shared fixtures & contract loaders
+│   ├── unit/                            # Isolated unit & schema validation tests
+│   ├── integration/                     # Cross-module simulator & protocol tests
+│   └── e2e/                             # CLI, Web API & end-to-end verification tests
+├── pyproject.toml                       # Project metadata & pytest configuration
+├── requirements.txt                     # Python dependencies
+└── README.md
+```
+
+---
+
+## Setup & Installation
+
+### Prerequisites
+- **Python 3.11+** (tested on Python 3.15)
+- **Git** with local author aliases (`git ilay` / `git roie`)
+- *(Optional, for hardware milestone)* **PlatformIO** for building and flashing `firmware/` onto an ESP32 board
+
+### Install Dependencies
+```bash
+# Optional: create and activate a virtual environment
+python -m venv .venv
+# Windows (PowerShell): .venv\Scripts\Activate.ps1
+# Windows (Git Bash):   source .venv/Scripts/activate
+
+pip install -r requirements.txt
+```
+
+### Run Tests
+```bash
+pytest -v
+```
+
+---
+
+## Git Collaboration Workflow
+
+This repository follows a clean trunk/develop branching model with **Conventional Commits** and explicit author attribution:
+
+1. Always branch from `develop` using descriptive branch names (`docs/...`, `feat/...`, `test/...`).
+2. Switch author identity before committing using local aliases:
+   - `git ilay` — Ilay's issues (`#1`, `#3`, `#5`, `#8`, `#10`)
+   - `git roie` — Roie's issues (`#2`, `#4`, `#6`, `#7`, `#9`, `#11`)
+3. Reference the GitHub Issue in every commit message (e.g., `chore(setup): initialize repo structure, contract schema and constants (#1)`).
+4. Tag milestones upon merging into `develop` (`v0.1.0-design`, `v0.2.0-core-sim`, `v0.3.0-algorithms`, `v0.4.0-web-gui`, `v0.5.0-esp32`, `v1.0.0`).
+
+---
+
+## Roadmap & Milestones
+
+| Issue | Owner | Scope | Status |
+|---|---|---|---|
+| `#1` | Ilay | Repo structure, Git workflow, `CONTRACT.md`, JSON Schema & constants | In Progress |
+| `#2` | Roie | `OPTIMIZATION_PROBLEM.md`, `HLD.md` & `LLD.md` | Planned |
+| `#3` | Ilay | Domain models & strict Contract Validator (Schema + Section 13) | Planned |
+| `#4` | Roie | Deterministic `requests.csv` generator & traffic profiles | Planned |
+| `#5` | Ilay | Kinematics physics engine & discrete-event simulator | Planned |
+| `#6` | Roie | Strategy Pattern (`AllocationAlgorithm`) + FCFS & SCAN baselines | Planned |
+| `#7` | Roie | Smart Destination Dispatch (Marginal Cost Insertion) | Planned |
+| `#8` | Ilay | 60 FPS Web GUI + synchronized Algorithm Race mode | Planned |
+| `#9` | Roie | ESP32 C++ firmware & WiFi HTTP/JSON bridge + mock server | Planned |
+| `#10` | Ilay | Dedicated `docs/TESTING.md` & full pytest suite | Planned |
+| `#11` | Roie | Benchmarks, `docs/RESULTS.md` & final polish | Planned |
