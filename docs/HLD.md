@@ -166,6 +166,7 @@ flowchart LR
 - **Zero Magic Numbers**: All physical constants, capacity defaults (`DEFAULT_PASSENGER_WEIGHT_KG = 75.0`), retry guards (`MAX_OVERFLOW_RETRIES = 20`), timeouts, and CSV headers are centralized in [src/constants.py](../src/constants.py).
 - **Error Handling & Resilience**:
   - Invalid contract files fail fast with descriptive `ContractValidationError` / `SemanticRuleError` messages citing the violated rule.
-  - `ESP32RemoteAlgorithm` enforces HTTP timeouts (`ESP32_HTTP_TIMEOUT_S`), validates returned `Response` payloads against Rule #8, and surfaces clear connectivity diagnostics to CLI and Web GUI users.
+  - `ESP32RemoteAlgorithm` enforces HTTP timeouts (`ESP32_HTTP_TIMEOUT_S`), bounded retries (`ESP32_MAX_HTTP_RETRIES`), strict Rule #8 validation on returned `Response` payloads, and surfaces clear connectivity diagnostics to CLI and Web GUI users.
+  - See [firmware/README.md](../firmware/README.md) for flashing instructions, Serial Monitor IP setup, PC loopback mode (`python main.py esp32-mock`), and optional BLE GATT transport extension.
 - **Traceability to Assignment Deliverables**:
   - Simulator + Optimization + Hardware + GUI are loosely coupled yet integrated under one CLI (`main.py`) and tested uniformly through `pytest` (documented in [docs/TESTING.md](TESTING.md)).

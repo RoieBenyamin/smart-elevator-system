@@ -100,6 +100,21 @@ python main.py web
 # Open http://127.0.0.1:8000 in your browser
 ```
 
+### Run with ESP32 Hardware or Local Mock/Loopback Server
+See [firmware/README.md](firmware/README.md) for PlatformIO/Arduino flashing instructions. To test the complete WiFi HTTP/JSON protocol locally without physical hardware:
+```bash
+# Terminal 1: Start local ESP32 loopback server
+python main.py esp32-mock --host 127.0.0.1 --port 8081
+
+# Terminal 2: Run CLI simulation (or select ESP32 mode in Web GUI)
+python main.py simulate \
+  --config contracts/examples/example.config.json \
+  --requests output/requests.csv \
+  --output output/esp32_output.csv \
+  --algorithm esp32 \
+  --esp32-url http://127.0.0.1:8081
+```
+
 ### Run Tests
 ```bash
 pytest -v
@@ -142,6 +157,6 @@ This repository follows a clean trunk/develop branching model with **Conventiona
 | `#6` | Roie | Strategy Pattern (`AllocationAlgorithm`) + FCFS & SCAN baselines | Done |
 | `#7` | Roie | Smart Destination Dispatch (Marginal Cost Insertion) | Done |
 | `#8` | Ilay | 60 FPS Web GUI + synchronized Algorithm Race mode | Done |
-| `#9` | Roie | ESP32 C++ firmware & WiFi HTTP/JSON bridge + mock server | Planned |
+| `#9` | Roie | ESP32 C++ firmware & WiFi HTTP/JSON bridge + mock server | Done |
 | `#10` | Ilay | Finalize `docs/TESTING.md` & full pytest suite | Planned |
 | `#11` | Roie | Benchmarks, `docs/RESULTS.md` & final polish | Planned |
