@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Smart Elevator Allocation System — Real-Time Simulator &amp; Race</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo" aria-hidden="true">▲▼</div>
+      <div>
+        <h1>Smart Elevator Allocation System</h1>
+        <p class="subtitle">Destination Dispatch Optimizer • Exact Linear Kinematics • CONTRACT.md Verified</p>
+      </div>
+    </div>
+
+    <div class="mode-switch" role="tablist" aria-label="Visualization mode">
+      <button id="btn-mode-single" class="mode-btn active" role="tab" aria-selected="true">Single Simulation</button>
+      <button id="btn-mode-race" class="mode-btn" role="tab" aria-selected="false">Algorithm Race 🏆</button>
+    </div>
+
+    <div class="status-group">
+      <span id="status-pill" class="status-pill ready">Ready</span>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- Left Configuration Sidebar -->
+    <aside class="sidebar">
+      <section class="card">
+        <div class="card-header">
+          <h2>1. Building Config</h2>
+          <span id="config-badge" class="badge ok">✓ Contract Valid</span>
+        </div>
+        <label class="field">
+          <span>Preset Building</span>
+          <select id="preset-select"></select>
+        </label>
+        <div class="btn-row">
+          <label class="btn secondary file-btn">
+            Upload config.json
+            <input id="input-config-file" type="file" accept=".json,application/json" hidden />
+          </label>
+        </div>
+        <div id="building-meta" class="meta-box">Loading presets…</div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <h2>2. Traffic Generator</h2>
+          <span id="requests-badge" class="badge neutral">0 reqs</span>
+        </div>
+        <label class="field">
+          <span>Traffic Profile</span>
+          <select id="profile-select">
+            <option value="morning_up_peak">Morning Up-Peak (Lobby Rush)</option>
+            <option value="evening_down_peak">Evening Down-Peak</option>
+            <option value="mixed">Mixed Inter-Floor Traffic</option>
+            <option value="stress_test">Stress Test (High Bursts)</option>
+          </select>
+        </label>
+        <div class="grid-3">
+          <label class="field">
+            <span>Requests</span>
+            <input id="input-count" type="number" min="1" max="2000" value="45" />
+          </label>
+          <label class="field">
+            <span>Duration (s)</span>
+            <input id="input-duration" type="number" min="0" max="7200" value="180" />
+          </label>
+          <label class="field">
+            <span>Seed</span>
+            <input id="input-seed" type="number" value="42" />
+          </label>
+        </div>
+        <div class="btn-row">
+          <button id="btn-generate" class="btn secondary">Generate Traffic</button>
+          <label class="btn secondary file-btn">
+            Upload CSV
+            <input id="input-requests-file" type="file" accept=".csv,text/csv" hidden />
+          </label>
+        </div>
+        <button id="btn-download-requests" class="btn ghost full-width" disabled>Download requests.csv</button>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <h2>3. Allocation Engine</h2>
+        </div>
+        <label class="field">
+          <span>Algorithm (Single Mode)</span>
+          <select id="algorithm-select">
+            <option value="smart_dd">Smart Destination Dispatch (Marginal Cost)</option>
+            <option value="scan">SCAN (One-Way Sweep Baseline)</option>
+            <option value="fcfs">FCFS (First-Come First-Served Baseline)</option>
+            <option value="esp32">ESP32 Remote Controller (WiFi HTTP)</option>
+          </select>
+        </label>
+        <label id="esp32-url-field" class="field hidden">
+          <span>ESP32 Base URL</span>
+          <input id="input-esp32-url" type="text" placeholder="http://192.168.1.50 or http://127.0.0.1:8081" value="http://127.0.0.1:8081" />
+        </label>
+        <div class="btn-stack">
+          <button id="btn-run-single" class="btn primary full-width">▶ Run Simulation</button>
+          <button id="btn-run-race" class="btn accent full-width">🏁 Run 3-Way Algorithm Race</button>
+          <button id="btn-download-output" class="btn ghost full-width" disabled>⬇ Download output.csv</button>
+        </div>
+      </section>
+
+      <div id="error-banner" class="error-banner hidden" role="alert"></div>
+    </aside>
+
+    <!-- Center Animation Stage -->
+    <section class="stage-column">
+      <!-- Playback Controls Bar -->
+      <div class="transport-bar card">
+        <div class="transport-buttons">
+          <button id="btn-play-pause" class="btn primary icon-btn" title="Play / Pause" disabled>▶ Play</button>
+          <button id="btn-restart" class="btn secondary icon-btn" title="Restart to t=0" disabled>⟲</button>
+          <button id="btn-step-back" class="btn secondary icon-btn" title="Step -2s" disabled>−2s</button>
+          <button id="btn-step-fwd" class="btn secondary icon-btn" title="Step +2s" disabled>+2s</button>
+        </div>
+
+        <div class="timeline-wrap">
+          <div class="timeline-labels">
+            <span id="time-current">0.00s</span>
+            <span id="time-total">/ 0.00s</span>
+          </div>
+          <input id="timeline-scrubber" type="range" min="0" max="100" step="0.05" value="0" disabled />
+        </div>
+
+        <div class="speed-wrap">
+          <span class="speed-label">Speed <strong id="speed-display">4.0x</strong></span>
+          <input id="speed-slider" type="range" min="0.5" max="20" step="0.5" value="4" />
+        </div>
+      </div>
+
+      <!-- Single Simulation View -->
+      <div id="single-view" class="single-grid">
+        <div class="canvas-panel card">
+          <div class="panel-header">
+            <h3 id="single-canvas-title">Building Elevation</h3>
+            <div class="legend">
+              <span><i class="dot waiting"></i> Waiting</span>
+              <span><i class="dot riding"></i> Onboard</span>
+              <span><i class="dot door-open"></i> Doors Open</span>
+              <span><i class="dot skipped"></i> Skipped Floor</span>
+            </div>
+          </div>
+          <div class="canvas-container">
+            <canvas id="single-canvas"></canvas>
+          </div>
+        </div>
+
+        <div class="telemetry-column">
+          <div class="kpi-grid">
+            <div class="kpi-card primary-kpi">
+              <span class="kpi-label">Avg Total Time (DROPOFF − ASSIGN)</span>
+              <strong id="kpi-total" class="kpi-value">--</strong>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Avg Wait Time</span>
+              <strong id="kpi-wait" class="kpi-value">--</strong>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Avg Ride Time</span>
+              <strong id="kpi-ride" class="kpi-value">--</strong>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Completed / Retries</span>
+              <strong id="kpi-completed" class="kpi-value">--</strong>
+            </div>
+          </div>
+
+          <div class="card load-panel">
+            <h3>Live Elevator Load &amp; Utilization</h3>
+            <div id="elevator-meters" class="meters-list"></div>
+          </div>
+
+          <div class="card log-panel">
+            <div class="panel-header">
+              <h3>Step-by-Step Event Log</h3>
+              <span id="log-count" class="badge neutral">0 events</span>
+            </div>
+            <div id="event-log" class="event-log"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Synchronized Algorithm Race View -->
+      <div id="race-view" class="race-layout hidden">
+        <div class="race-canvases">
+          <div class="race-col card">
+            <div class="race-col-header fcfs-accent">
+              <div>
+                <h3>First-Come, First-Served (FCFS)</h3>
+                <span class="race-sub">Baseline 1 • FIFO Queue</span>
+              </div>
+              <div id="race-kpi-fcfs" class="race-live-kpi">--</div>
+            </div>
+            <div class="canvas-container race-canvas-box">
+              <canvas id="race-canvas-fcfs"></canvas>
+            </div>
+          </div>
+
+          <div class="race-col card">
+            <div class="race-col-header scan-accent">
+              <div>
+                <h3>One-Way Sweep (SCAN)</h3>
+                <span class="race-sub">Baseline 2 • Directional Hall-Call</span>
+              </div>
+              <div id="race-kpi-scan" class="race-live-kpi">--</div>
+            </div>
+            <div class="canvas-container race-canvas-box">
+              <canvas id="race-canvas-scan"></canvas>
+            </div>
+          </div>
+
+          <div class="race-col card">
+            <div class="race-col-header smart-accent">
+              <div>
+                <h3>Smart Destination Dispatch (DD)</h3>
+                <span class="race-sub">Marginal Cost Insertion + Grouping</span>
+              </div>
+              <div id="race-kpi-smart_dd" class="race-live-kpi">--</div>
+            </div>
+            <div class="canvas-container race-canvas-box">
+              <canvas id="race-canvas-smart_dd"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <div class="card leaderboard-panel">
+          <div class="panel-header">
+            <h3>🏆 Synchronized Race Leaderboard (Identical Config &amp; Requests)</h3>
+            <span id="race-winner-pill" class="badge ok">Run Race to Compare</span>
+          </div>
+          <table class="race-table">
+            <thead>
+              <tr>
+                <th>Rank</th>
+                <th>Algorithm</th>
+                <th>Avg Total Time (Primary)</th>
+                <th>Avg Wait</th>
+                <th>Avg Ride</th>
+                <th>P95 Total</th>
+                <th>Overflow Retries</th>
+                <th>vs. FCFS</th>
+              </tr>
+            </thead>
+            <tbody id="race-leaderboard-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/js/playback.js"></script>
+  <script src="/static/js/renderer.js"></script>
+  <script src="/static/js/app.js"></script>
+</body>
+</html>

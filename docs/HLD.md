@@ -1,0 +1,172 @@
+# High-Level Design (HLD)
+
+## 1. Architectural Goals
+
+The Smart Elevator Allocation System is designed around four core architectural principles:
+
+1. **Contract-First Interoperability**: Every component communicates exclusively using the data structures defined in [contracts/CONTRACT.md](../contracts/CONTRACT.md) (`SimulationConfig`, `Request`, `Response`, `ElevatorState`, `requests.csv`, `output.csv`). Any class-compatible algorithm or simulator can be swapped in without code changes.
+2. **Pluggable Allocation Strategy (PC & Hardware Parity)**: Allocation logic sits behind a single abstract interface (`AllocationAlgorithm`). Both in-process Python algorithms (`FCFS`, `SCAN`, `SmartDestinationDispatch`) and the remote microcontroller adapter (`ESP32RemoteAlgorithm`) implement this exact interface.
+3. **Deterministic Reproducibility**: Seeded RNG isolation separates traffic generation from simulation boarding/alighting draws, guaranteeing bit-for-bit reproducible comparisons across algorithms on identical `(config.json, requests.csv)` pairs.
+4. **Separation of Physics, Simulation, and Presentation**: The simulation engine emits contract-exact discrete events (`output.csv`) and integer-floor `ElevatorState` snapshots; continuous sub-floor kinematic interpolation for 60 FPS animation lives strictly in the Web GUI layer.
+
+---
+
+## 2. System Component Architecture
+
+```mermaid
+flowchart LR
+    subgraph Inputs["Inputs & Contract Layer"]
+        CFG["config.json (SimulationConfig)"]
+        SCHEMA["elevator-contract.schema.json + Section 13 Rules"]
+        VAL["ContractValidator"]
+        GEN["RequestGenerator (Seeded Profiles)"]
+        REQCSV["requests.csv"]
+    end
+
+    subgraph Core["Simulation & Physics Core"]
+        ENG["SimulationEngine (Discrete-Event Loop)"]
+        KIN["KinematicsEngine (Trapezoidal / Triangular)"]
+        MET["MetricsCollector"]
+        OUTCSV["output.csv"]
+    end
+
+    subgraph Allocators["Allocation Layer (Strategy Pattern)"]
+        ABC["AllocationAlgorithm Interface"]
+        FCFS["FCFSAlgorithm"]
+        SCAN["SCANAlgorithm"]
+        SMART["SmartDestinationDispatchAlgorithm"]
+        ESPADAPT["ESP32RemoteAlgorithm (HTTP/JSON Adapter)"]
+    end
+
+    subgraph Hardware["Edge Microcontroller (ESP32)"]
+        ESPHTTP["ESP32 WiFi REST Server (/init, /allocate, /state, /health)"]
+        ESPCORE["C++ SmartDestinationDispatchAllocator"]
+        MOCK["ESP32MockServer (PC Loopback Mode)"]
+    end
+
+    subgraph Presentation["CLI & Animated Web GUI"]
+        CLI["main.py CLI (generate, simulate, race, benchmark, web)"]
+        API["FastAPI Backend (src/web/app.py)"]
+        UI["60 FPS Canvas/SVG Web App + Algorithm Race"]
+    end
+
+    CFG --> VAL
+    SCHEMA --> VAL
+    VAL --> GEN
+    GEN --> REQCSV
+    VAL --> ENG
+    REQCSV --> ENG
+    KIN <--> ENG
+    ENG -->|"init / Request / ElevatorState"| ABC
+    ABC -->|"Response (elevator_id)"| ENG
+    ABC -.-> FCFS
+    ABC -.-> SCAN
+    ABC -.-> SMART
+    ABC -.-> ESPADAPT
+    ESPADAPT <-->|"WiFi HTTP/JSON"| ESPHTTP
+    ESPHTTP <--> ESPCORE
+    ESPADAPT -.->|"Local Test Mode"| MOCK
+    ENG --> MET
+    MET --> OUTCSV
+    CLI --> GEN
+    CLI --> ENG
+    CLI --> API
+    API <--> ENG
+    API <--> UI
+```
+
+---
+
+## 3. Major Subsystems & Responsibilities
+
+| Subsystem | Package / Path | Responsibility |
+|---|---|---|
+| **Contract & Validation** | `contracts/`, `src/models/`, `src/validation/` | Defines immutable domain models matching `$defs`, validates Draft 2020-12 JSON Schema (`additionalProperties: false`), enforces all 8 Section-13 semantic rules, and validates `requests.csv` / `output.csv`. |
+| **Deterministic Request Generator** | `src/generator/` | Generates repeatable traffic streams (`morning_up_peak`, `evening_down_peak`, `mixed`, `stress_test`) using `SimulationConfig` + `seed`, filtering strictly to co-servable `(src, dst)` pairs and sorting by `(time_s, request_id)`. |
+| **Physics Kinematics** | `src/physics/` | Computes exact travel durations (trapezoidal vs. triangular), minimum braking distances for mid-flight stops, and continuous position/velocity interpolation at any timestamp `t`. |
+| **Discrete-Event Simulator** | `src/simulator/` | Advances simulation clock via an event priority queue (`REQUEST_ARRIVAL`, `FLOOR_ARRIVAL`, `DOOR_OPENED`, `DWELL_COMPLETE`, `DOOR_CLOSED`), enforces capacity/weight with Section-9 retries, emits `ElevatorState` updates, records `output.csv`, and computes KPIs. |
+| **Allocation Algorithms** | `src/algorithms/` | Implements `AllocationAlgorithm` ABC with `FCFSAlgorithm`, `SCANAlgorithm`, and `SmartDestinationDispatchAlgorithm` (Minimum Marginal Cost Insertion + `BuildingMetadata` idle awareness). |
+| **ESP32 Bridge & Firmware** | `src/esp32/`, `firmware/` | Bridges the PC simulator to an ESP32 over WiFi HTTP/JSON using exact `CONTRACT.md` payloads; includes a lightweight C++ `SmartDestinationDispatchAllocator` on ESP32 and a local Python loopback mock server for hardware-free E2E testing. |
+| **Web Visualization GUI** | `src/web/` | FastAPI server + modern dark-themed HTML5 Canvas/SVG SPA providing 60 FPS kinematic animation, sliding doors, passenger badges, playback controls, live KPIs, file upload/generation, ESP32 IP mode, `output.csv` download, and synchronized **Algorithm Race** mode. |
+| **CLI & Benchmarks** | `main.py`, `docs/RESULTS.md` | Unified command-line entry point for generating traffic, simulating single runs, launching the Web GUI, running the ESP32 mock server, and executing multi-seed benchmark suites. |
+
+---
+
+## 4. Runtime Sequence Diagrams
+
+### 4.1 Online Request Allocation & Closed-Loop State Sync
+
+```mermaid
+sequenceDiagram
+    participant Sim as SimulationEngine
+    participant Alg as AllocationAlgorithm (Local or ESP32)
+    participant Car as ElevatorCar
+    participant Log as MetricsCollector
+
+    Sim->>Alg: initialize(SimulationConfig)
+    Note over Sim,Alg: All elevators start stationary at initial_floor (t=0)
+
+    loop For each chronological Request r at t = r.time_s
+        Sim->>Alg: allocate(Request)
+        Alg->>Alg: Filter eligible cars (src, dst in floors) & evaluate cost
+        Alg-->>Sim: Response(request_id, elevator_id)
+        Sim->>Sim: Validate Rule #8 (elevator serves src & dst)
+        Sim->>Log: record(ASSIGN, t=r.time_s, floor=r.src)
+        Sim->>Car: enqueue_passenger(r)
+        Car-->>Sim: Schedule movement / arrival events
+    end
+
+    Note over Car,Sim: Elevator reaches scheduled stop floor f
+    Car-->>Sim: DOOR_OPENED at t_open = t_arr + door_open_s
+    Sim->>Car: alight_passengers(f) then board_passengers(f)
+    Sim->>Log: record(DROPOFF / PICKUP, t=t_open, floor=f)
+    alt Waiting passenger cannot fit (capacity/weight full)
+        Sim->>Sim: Emit retry Request (base_id_retryK) at t_open
+        Sim->>Alg: allocate(RetryRequest)
+    end
+    Sim->>Alg: update_state(ElevatorState with int floor, queue, persons, load_kg)
+```
+
+### 4.2 PC Simulator to ESP32 WiFi Protocol Topology
+
+```mermaid
+flowchart LR
+    subgraph PC["Host PC (Python Simulator / Web GUI)"]
+        SIM["SimulationEngine"]
+        ADAPTER["ESP32RemoteAlgorithm (httpx)"]
+    end
+
+    subgraph LAN["Local WiFi Network (HTTP/1.1 JSON)"]
+        EP1["GET /health"]
+        EP2["POST /init (SimulationConfig)"]
+        EP3["POST /allocate (Request -> Response)"]
+        EP4["POST /state (ElevatorState)"]
+    end
+
+    subgraph MCU["ESP32 Microcontroller (Arduino / PlatformIO C++)"]
+        SRV["WebServer (Port 80)"]
+        DD["SmartDestinationDispatchAllocator"]
+        STATE["Shadow Elevator Array (RAM)"]
+    end
+
+    SIM --> ADAPTER
+    ADAPTER --> EP1 --> SRV
+    ADAPTER --> EP2 --> SRV
+    ADAPTER --> EP3 --> SRV
+    ADAPTER --> EP4 --> SRV
+    SRV <--> DD
+    DD <--> STATE
+```
+
+---
+
+## 5. Cross-Cutting Engineering Policies
+
+- **Strict Payload Validation**: Every JSON boundary (file load, Web API upload, ESP32 request/response) passes `ContractValidator` to enforce `additionalProperties: false` and all 8 Section-13 rules.
+- **Zero Magic Numbers**: All physical constants, capacity defaults (`DEFAULT_PASSENGER_WEIGHT_KG = 75.0`), retry guards (`MAX_OVERFLOW_RETRIES = 20`), timeouts, and CSV headers are centralized in [src/constants.py](../src/constants.py).
+- **Error Handling & Resilience**:
+  - Invalid contract files fail fast with descriptive `ContractValidationError` / `SemanticRuleError` messages citing the violated rule.
+  - `ESP32RemoteAlgorithm` enforces HTTP timeouts (`ESP32_HTTP_TIMEOUT_S`), bounded retries (`ESP32_MAX_HTTP_RETRIES`), strict Rule #8 validation on returned `Response` payloads, and surfaces clear connectivity diagnostics to CLI and Web GUI users.
+  - See [firmware/README.md](../firmware/README.md) for flashing instructions, Serial Monitor IP setup, PC loopback mode (`python main.py esp32-mock`), and optional BLE GATT transport extension.
+- **Traceability to Assignment Deliverables**:
+  - Simulator + Optimization + Hardware + GUI are loosely coupled yet integrated under one CLI (`main.py`) and tested uniformly through `pytest` (documented in [docs/TESTING.md](TESTING.md)).
