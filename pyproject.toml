@@ -30,6 +30,9 @@ dev = [
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-ra --strict-markers"
+filterwarnings = [
+    "ignore:Using `httpx` with `starlette.testclient` is deprecated:Warning",
+]
 markers = [
     "unit: Fast isolated unit tests.",
     "integration: Multi-component integration tests.",

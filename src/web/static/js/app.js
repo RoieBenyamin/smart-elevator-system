@@ -1,0 +1,577 @@
+/**
+ * Main Dashboard Application Controller for Single Simulation & Synchronized Algorithm Race.
+ */
+
+const RACE_ALGORITHMS = ["fcfs", "scan", "smart_dd"];
+const ALGO_LABELS = {
+  fcfs: "FCFS (First-Come, First-Served)",
+  scan: "SCAN (One-Way Sweep)",
+  smart_dd: "Smart Destination Dispatch (DD)",
+  esp32: "ESP32 Remote Controller",
+};
+
+class DashboardApp {
+  constructor() {
+    this.mode = "single"; // "single" | "race"
+    this.presets = [];
+    this.activeConfig = null;
+    this.activeRequests = [];
+    this.activeRequestsCsv = "";
+    this.singleResult = null;
+    this.singleTimeline = null;
+    this.raceTimelines = {};
+    this.raceResult = null;
+
+    this.singleRenderer = new BuildingRenderer(document.getElementById("single-canvas"));
+    this.raceRenderers = {
+      fcfs: new BuildingRenderer(document.getElementById("race-canvas-fcfs")),
+      scan: new BuildingRenderer(document.getElementById("race-canvas-scan")),
+      smart_dd: new BuildingRenderer(document.getElementById("race-canvas-smart_dd")),
+    };
+
+    this.playback = new PlaybackController((timeS) => this.renderFrame(timeS));
+    this._bindElements();
+    this._bindEvents();
+    this.init();
+  }
+
+  _bindElements() {
+    this.elStatusPill = document.getElementById("status-pill");
+    this.elErrorBanner = document.getElementById("error-banner");
+    this.elPresetSelect = document.getElementById("preset-select");
+    this.elConfigBadge = document.getElementById("config-badge");
+    this.elBuildingMeta = document.getElementById("building-meta");
+    this.elRequestsBadge = document.getElementById("requests-badge");
+    this.elProfileSelect = document.getElementById("profile-select");
+    this.elInputCount = document.getElementById("input-count");
+    this.elInputDuration = document.getElementById("input-duration");
+    this.elInputSeed = document.getElementById("input-seed");
+    this.elAlgoSelect = document.getElementById("algorithm-select");
+    this.elEsp32Field = document.getElementById("esp32-url-field");
+    this.elEsp32Url = document.getElementById("input-esp32-url");
+
+    this.elBtnModeSingle = document.getElementById("btn-mode-single");
+    this.elBtnModeRace = document.getElementById("btn-mode-race");
+    this.elSingleView = document.getElementById("single-view");
+    this.elRaceView = document.getElementById("race-view");
+
+    this.elBtnPlayPause = document.getElementById("btn-play-pause");
+    this.elBtnRestart = document.getElementById("btn-restart");
+    this.elBtnStepBack = document.getElementById("btn-step-back");
+    this.elBtnStepFwd = document.getElementById("btn-step-fwd");
+    this.elScrubber = document.getElementById("timeline-scrubber");
+    this.elTimeCurrent = document.getElementById("time-current");
+    this.elTimeTotal = document.getElementById("time-total");
+    this.elSpeedSlider = document.getElementById("speed-slider");
+    this.elSpeedDisplay = document.getElementById("speed-display");
+
+    this.elBtnDownloadReqs = document.getElementById("btn-download-requests");
+    this.elBtnDownloadOut = document.getElementById("btn-download-output");
+
+    this.elKpiTotal = document.getElementById("kpi-total");
+    this.elKpiWait = document.getElementById("kpi-wait");
+    this.elKpiRide = document.getElementById("kpi-ride");
+    this.elKpiCompleted = document.getElementById("kpi-completed");
+    this.elMeters = document.getElementById("elevator-meters");
+    this.elEventLog = document.getElementById("event-log");
+    this.elLogCount = document.getElementById("log-count");
+    this.elSingleTitle = document.getElementById("single-canvas-title");
+    this.elRaceLeaderboard = document.getElementById("race-leaderboard-body");
+    this.elRaceWinnerPill = document.getElementById("race-winner-pill");
+  }
+
+  _bindEvents() {
+    this.elBtnModeSingle.addEventListener("click", () => this.switchMode("single"));
+    this.elBtnModeRace.addEventListener("click", () => this.switchMode("race"));
+
+    this.elPresetSelect.addEventListener("change", () => this.onPresetChanged());
+    document.getElementById("input-config-file").addEventListener("change", (e) => this.onUploadConfig(e));
+    document.getElementById("input-requests-file").addEventListener("change", (e) => this.onUploadRequests(e));
+
+    this.elAlgoSelect.addEventListener("change", () => {
+      const isEsp = this.elAlgoSelect.value === "esp32";
+      this.elEsp32Field.classList.toggle("hidden", !isEsp);
+    });
+
+    document.getElementById("btn-generate").addEventListener("click", () => this.generateRequests());
+    document.getElementById("btn-run-single").addEventListener("click", () => this.runSingleSimulation());
+    document.getElementById("btn-run-race").addEventListener("click", () => this.runAlgorithmRace());
+    this.elBtnDownloadReqs.addEventListener("click", () => this.downloadRequestsCsv());
+    this.elBtnDownloadOut.addEventListener("click", () => this.downloadOutputCsv());
+
+    this.elBtnPlayPause.addEventListener("click", () => {
+      this.playback.toggle();
+      this._updatePlayButton();
+    });
+    this.elBtnRestart.addEventListener("click", () => {
+      this.playback.pause();
+      this.playback.seek(0);
+      this._updatePlayButton();
+    });
+    this.elBtnStepBack.addEventListener("click", () => {
+      this.playback.pause();
+      this.playback.seek(this.playback.currentTimeS - 2.0);
+      this._updatePlayButton();
+    });
+    this.elBtnStepFwd.addEventListener("click", () => {
+      this.playback.pause();
+      this.playback.seek(this.playback.currentTimeS + 2.0);
+      this._updatePlayButton();
+    });
+
+    this.elScrubber.addEventListener("input", () => {
+      this.playback.pause();
+      this.playback.seek(parseFloat(this.elScrubber.value));
+      this._updatePlayButton();
+    });
+
+    this.elSpeedSlider.addEventListener("input", () => {
+      const sp = parseFloat(this.elSpeedSlider.value);
+      this.elSpeedDisplay.textContent = `${sp.toFixed(1)}x`;
+      this.playback.setSpeed(sp);
+    });
+
+    window.addEventListener("resize", () => this.renderFrame(this.playback.currentTimeS));
+  }
+
+  async init() {
+    this._setStatus("Loading presets…", true);
+    try {
+      const resp = await fetch("/api/presets");
+      const data = await resp.json();
+      this.presets = data.presets || [];
+
+      this.elPresetSelect.innerHTML = "";
+      for (const preset of this.presets) {
+        const opt = document.createElement("option");
+        opt.value = preset.id;
+        opt.textContent = preset.label;
+        this.elPresetSelect.appendChild(opt);
+      }
+
+      if (this.presets.length > 0) {
+        this._applyConfig(this.presets[0].config);
+        await this.generateRequests();
+        await this.runSingleSimulation();
+      }
+      this._setStatus("Ready", false);
+    } catch (err) {
+      this._showError(`Failed to initialize app: ${err.message}`);
+      this._setStatus("Error", false);
+    }
+  }
+
+  switchMode(mode) {
+    this.mode = mode;
+    const isRace = mode === "race";
+    this.elBtnModeSingle.classList.toggle("active", !isRace);
+    this.elBtnModeRace.classList.toggle("active", isRace);
+    this.elSingleView.classList.toggle("hidden", isRace);
+    this.elRaceView.classList.toggle("hidden", !isRace);
+
+    if (isRace && !this.raceResult && this.activeRequests.length > 0) {
+      this.runAlgorithmRace();
+    } else {
+      const targetDur = isRace
+        ? (this.raceResult ? this.raceResult.max_end_time_s : 0)
+        : (this.singleTimeline ? this.singleTimeline.endTimeS : 0);
+      this.playback.pause();
+      this.playback.setDuration(targetDur);
+      this._syncTransportControls(targetDur);
+      this.renderFrame(this.playback.currentTimeS);
+    }
+  }
+
+  _setStatus(text, busy) {
+    this.elStatusPill.textContent = text;
+    this.elStatusPill.classList.toggle("busy", busy);
+    this.elStatusPill.classList.toggle("ready", !busy);
+  }
+
+  _showError(msg) {
+    this.elErrorBanner.textContent = msg;
+    this.elErrorBanner.classList.remove("hidden");
+  }
+
+  _clearError() {
+    this.elErrorBanner.classList.add("hidden");
+    this.elErrorBanner.textContent = "";
+  }
+
+  _applyConfig(config) {
+    this.activeConfig = config;
+    this.elInputSeed.value = config.seed;
+    const b = config.building;
+    const floorRange = Array.isArray(b.floors)
+      ? `[${b.floors[0]}..${b.floors[b.floors.length - 1]}] (${b.floors.length})`
+      : `${b.floors.min}..${b.floors.max}`;
+    const elevIds = b.elevators.map((e) => e.id).join(", ");
+    this.elBuildingMeta.textContent =
+      `${b.name} | Floors: ${floorRange} | Cars: ${b.elevators.length} (${elevIds}) | Seed: ${config.seed}`;
+    this.elConfigBadge.textContent = "✓ Contract Valid";
+    this.elConfigBadge.className = "badge ok";
+  }
+
+  async onPresetChanged() {
+    const chosen = this.presets.find((p) => p.id === this.elPresetSelect.value);
+    if (!chosen) return;
+    this._clearError();
+    this._applyConfig(chosen.config);
+    await this.generateRequests();
+    if (this.mode === "race") await this.runAlgorithmRace();
+    else await this.runSingleSimulation();
+  }
+
+  async onUploadConfig(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+    this._clearError();
+    const form = new FormData();
+    form.append("file", file);
+    try {
+      const resp = await fetch("/api/upload-config", { method: "POST", body: form });
+      const data = await resp.json();
+      if (!resp.ok) {
+        this.elConfigBadge.textContent = "✗ Invalid";
+        this.elConfigBadge.className = "badge err";
+        this._showError(data.detail || "Invalid config.json");
+        return;
+      }
+      this._applyConfig(data.config);
+      await this.generateRequests();
+    } catch (err) {
+      this._showError(`Config upload error: ${err.message}`);
+    } finally {
+      event.target.value = "";
+    }
+  }
+
+  async onUploadRequests(event) {
+    const file = event.target.files[0];
+    if (!file || !this.activeConfig) return;
+    this._clearError();
+    const form = new FormData();
+    form.append("file", file);
+    form.append("config_json", JSON.stringify(this.activeConfig));
+    try {
+      const resp = await fetch("/api/upload-requests", { method: "POST", body: form });
+      const data = await resp.json();
+      if (!resp.ok) {
+        this._showError(data.detail || "Invalid requests.csv");
+        return;
+      }
+      this.activeRequests = data.requests;
+      this.activeRequestsCsv = data.requests_csv;
+      this.elRequestsBadge.textContent = `${data.count} reqs`;
+      this.elBtnDownloadReqs.disabled = false;
+    } catch (err) {
+      this._showError(`Requests upload error: ${err.message}`);
+    } finally {
+      event.target.value = "";
+    }
+  }
+
+  async generateRequests() {
+    if (!this.activeConfig) return;
+    this._clearError();
+    this._setStatus("Generating traffic…", true);
+    try {
+      const payload = {
+        config: this.activeConfig,
+        profile: this.elProfileSelect.value,
+        count: parseInt(this.elInputCount.value, 10) || 45,
+        duration_s: parseFloat(this.elInputDuration.value) || 180,
+        seed: parseInt(this.elInputSeed.value, 10),
+      };
+      const resp = await fetch("/api/generate-requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        this._showError(data.detail || "Failed to generate requests");
+        return;
+      }
+      this.activeRequests = data.requests;
+      this.activeRequestsCsv = data.requests_csv;
+      this.elRequestsBadge.textContent = `${data.count} reqs`;
+      this.elBtnDownloadReqs.disabled = false;
+    } catch (err) {
+      this._showError(`Generator error: ${err.message}`);
+    } finally {
+      this._setStatus("Ready", false);
+    }
+  }
+
+  async runSingleSimulation() {
+    if (!this.activeConfig || this.activeRequests.length === 0) return;
+    this._clearError();
+    this.switchMode("single");
+    this.playback.pause();
+    this._setStatus("Simulating…", true);
+    try {
+      const algorithm = this.elAlgoSelect.value;
+      const payload = {
+        config: this.activeConfig,
+        requests: this.activeRequests,
+        algorithm,
+        esp32_url: algorithm === "esp32" ? this.elEsp32Url.value.trim() : null,
+      };
+      const resp = await fetch("/api/simulate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        this._showError(data.detail || "Simulation failed");
+        return;
+      }
+
+      this.singleResult = data;
+      this.singleTimeline = new SimulationTimeline(data);
+      this.elSingleTitle.textContent =
+        `${data.building.name} — ${ALGO_LABELS[data.algorithm] || data.algorithm}`;
+      this._populateSingleSummary(data.summary);
+      this._populateEventLog(data.output_rows);
+      this.elBtnDownloadOut.disabled = false;
+
+      this.playback.setDuration(this.singleTimeline.endTimeS);
+      this.playback.seek(0);
+      this._syncTransportControls(this.singleTimeline.endTimeS);
+      this.playback.play();
+      this._updatePlayButton();
+    } catch (err) {
+      this._showError(`Simulation error: ${err.message}`);
+    } finally {
+      this._setStatus("Ready", false);
+    }
+  }
+
+  async runAlgorithmRace() {
+    if (!this.activeConfig || this.activeRequests.length === 0) return;
+    this._clearError();
+    this.mode = "race";
+    this.elBtnModeSingle.classList.remove("active");
+    this.elBtnModeRace.classList.add("active");
+    this.elSingleView.classList.add("hidden");
+    this.elRaceView.classList.remove("hidden");
+
+    this.playback.pause();
+    this._setStatus("Racing FCFS vs SCAN vs Smart DD…", true);
+    try {
+      const resp = await fetch("/api/race", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          config: this.activeConfig,
+          requests: this.activeRequests,
+          algorithms: RACE_ALGORITHMS,
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        this._showError(data.detail || "Race failed");
+        return;
+      }
+
+      this.raceResult = data;
+      this.raceTimelines = {};
+      for (const alg of data.algorithms) {
+        this.raceTimelines[alg] = new SimulationTimeline(data.runs[alg]);
+      }
+      this._populateLeaderboard(data.leaderboard);
+
+      this.playback.setDuration(data.max_end_time_s);
+      this.playback.seek(0);
+      this._syncTransportControls(data.max_end_time_s);
+      this.playback.play();
+      this._updatePlayButton();
+    } catch (err) {
+      this._showError(`Algorithm Race error: ${err.message}`);
+    } finally {
+      this._setStatus("Ready", false);
+    }
+  }
+
+  _syncTransportControls(durationS) {
+    const enabled = durationS > 0;
+    this.elBtnPlayPause.disabled = !enabled;
+    this.elBtnRestart.disabled = !enabled;
+    this.elBtnStepBack.disabled = !enabled;
+    this.elBtnStepFwd.disabled = !enabled;
+    this.elScrubber.disabled = !enabled;
+    this.elScrubber.max = String(durationS);
+    this.elTimeTotal.textContent = `/ ${durationS.toFixed(2)}s`;
+    this._updatePlayButton();
+  }
+
+  _updatePlayButton() {
+    this.elBtnPlayPause.textContent = this.playback.playing ? "⏸ Pause" : "▶ Play";
+  }
+
+  _populateSingleSummary(summary) {
+    this.elKpiTotal.textContent = `${summary.avg_total_time_s.toFixed(2)}s`;
+    this.elKpiWait.textContent = `${summary.avg_waiting_time_s.toFixed(2)}s`;
+    this.elKpiRide.textContent = `${summary.avg_ride_time_s.toFixed(2)}s`;
+    this.elKpiCompleted.textContent =
+      `${summary.completed_requests}/${summary.total_requests} (${summary.overflow_requeues} retries)`;
+  }
+
+  _populateEventLog(rows) {
+    this.elLogCount.textContent = `${rows.length} events`;
+    this.elEventLog.innerHTML = "";
+    const frag = document.createDocumentFragment();
+    for (const row of rows) {
+      const div = document.createElement("div");
+      div.className = "log-row";
+      div.dataset.time = String(row.time_s);
+      div.innerHTML = `
+        <span>${row.time_s.toFixed(2)}s</span>
+        <span>${row.request_id}</span>
+        <span class="ev-pill ${row.event}">${row.event}</span>
+        <span>${row.elevator_id} @ F${row.floor} (${row.src}→${row.dst})</span>
+      `;
+      frag.appendChild(div);
+    }
+    this.elEventLog.appendChild(frag);
+  }
+
+  _populateLeaderboard(leaderboard) {
+    const fcfsEntry = leaderboard.find((x) => x.algorithm === "fcfs");
+    const fcfsBase = fcfsEntry ? fcfsEntry.avg_total_time_s : 0;
+    this.elRaceLeaderboard.innerHTML = "";
+
+    leaderboard.forEach((row, idx) => {
+      const tr = document.createElement("tr");
+      if (idx === 0) tr.className = "winner-row";
+      let vsFcfs = "Baseline";
+      let gainClass = "";
+      if (row.algorithm !== "fcfs" && fcfsBase > 0) {
+        const pct = ((fcfsBase - row.avg_total_time_s) / fcfsBase) * 100;
+        vsFcfs = `${pct >= 0 ? "−" : "+"}${Math.abs(pct).toFixed(1)}%`;
+        gainClass = pct >= 0 ? "gain-good" : "gain-bad";
+      }
+      tr.innerHTML = `
+        <td>#${idx + 1}</td>
+        <td>${ALGO_LABELS[row.algorithm] || row.algorithm}</td>
+        <td><strong>${row.avg_total_time_s.toFixed(2)}s</strong></td>
+        <td>${row.avg_waiting_time_s.toFixed(2)}s</td>
+        <td>${row.avg_ride_time_s.toFixed(2)}s</td>
+        <td>${row.p95_total_time_s.toFixed(2)}s</td>
+        <td>${row.overflow_requeues}</td>
+        <td class="${gainClass}">${vsFcfs}</td>
+      `;
+      this.elRaceLeaderboard.appendChild(tr);
+    });
+
+    if (leaderboard.length > 0) {
+      const winner = leaderboard[0];
+      this.elRaceWinnerPill.textContent =
+        `Winner: ${ALGO_LABELS[winner.algorithm] || winner.algorithm} (${winner.avg_total_time_s.toFixed(2)}s)`;
+    }
+  }
+
+  renderFrame(timeS) {
+    this.elTimeCurrent.textContent = `${timeS.toFixed(2)}s`;
+    this.elScrubber.value = String(timeS);
+    this._updatePlayButton();
+
+    if (this.mode === "single" && this.singleTimeline) {
+      const snap = this.singleTimeline.sampleAt(timeS);
+      this.singleRenderer.render(this.singleTimeline.building, snap);
+      this._renderElevatorMeters(snap.cars);
+      this._highlightCurrentLog(timeS);
+    } else if (this.mode === "race" && this.raceResult) {
+      for (const alg of RACE_ALGORITHMS) {
+        const tl = this.raceTimelines[alg];
+        const renderer = this.raceRenderers[alg];
+        if (!tl || !renderer) continue;
+        const snap = tl.sampleAt(timeS);
+        renderer.render(tl.building, snap);
+        const kpiEl = document.getElementById(`race-kpi-${alg}`);
+        if (kpiEl) {
+          kpiEl.innerHTML =
+            `${snap.completedCount}/${tl.summary.total_requests} done<br/>` +
+            `<small>${snap.liveAvgTotalS.toFixed(1)}s avg</small>`;
+        }
+      }
+    }
+  }
+
+  _renderElevatorMeters(cars) {
+    let html = "";
+    for (const car of cars) {
+      const pct = Math.min(100, (car.persons / Math.max(1, car.spec.max_persons)) * 100);
+      const cls = pct >= 90 ? "full" : pct >= 65 ? "warn" : "";
+      html += `
+        <div class="meter-item">
+          <div class="meter-top">
+            <span>${car.id} • F${Math.round(car.floorPos)} (${car.status})</span>
+            <span>${car.persons}/${car.spec.max_persons} pax</span>
+          </div>
+          <div class="meter-bar">
+            <div class="meter-fill ${cls}" style="width:${pct.toFixed(0)}%"></div>
+          </div>
+        </div>
+      `;
+    }
+    this.elMeters.innerHTML = html;
+  }
+
+  _highlightCurrentLog(timeS) {
+    const rows = this.elEventLog.children;
+    let lastActive = null;
+    for (let i = 0; i < rows.length; i++) {
+      const t = parseFloat(rows[i].dataset.time);
+      const isPast = t <= timeS + 0.01;
+      rows[i].classList.toggle("active-event", isPast && Math.abs(timeS - t) <= 1.2);
+      if (isPast) lastActive = rows[i];
+    }
+    if (lastActive && this.playback.playing) {
+      lastActive.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  downloadRequestsCsv() {
+    if (!this.activeRequestsCsv) return;
+    this._triggerDownload(this.activeRequestsCsv, "requests.csv");
+  }
+
+  async downloadOutputCsv() {
+    if (!this.singleResult) return;
+    try {
+      const resp = await fetch("/api/export-csv", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ output_rows: this.singleResult.output_rows }),
+      });
+      if (!resp.ok) {
+        const data = await resp.json();
+        this._showError(data.detail || "CSV export failed");
+        return;
+      }
+      const csvText = await resp.text();
+      this._triggerDownload(csvText, "output.csv");
+    } catch (err) {
+      this._showError(`CSV export error: ${err.message}`);
+    }
+  }
+
+  _triggerDownload(content, filename) {
+    const blob = new Blob([content], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  window.dashboardApp = new DashboardApp();
+});
