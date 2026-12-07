@@ -90,7 +90,8 @@ python main.py generate \
 python main.py simulate \
   --config contracts/examples/example.config.json \
   --requests output/requests.csv \
-  --output output/output.csv
+  --output output/output.csv \
+  --algorithm scan
 ```
 
 ### Run Tests
@@ -132,7 +133,7 @@ This repository follows a clean trunk/develop branching model with **Conventiona
 | `#3` | Ilay | Domain models & strict Contract Validator (Schema + Section 13) | Done |
 | `#4` | Roie | Deterministic `requests.csv` generator & traffic profiles | Done |
 | `#5` | Ilay | Kinematics physics engine & discrete-event simulator | Done |
-| `#6` | Roie | Strategy Pattern (`AllocationAlgorithm`) + FCFS & SCAN baselines | Planned |
+| `#6` | Roie | Strategy Pattern (`AllocationAlgorithm`) + FCFS & SCAN baselines | Done |
 | `#7` | Roie | Smart Destination Dispatch (Marginal Cost Insertion) | Planned |
 | `#8` | Ilay | 60 FPS Web GUI + synchronized Algorithm Race mode | Planned |
 | `#9` | Roie | ESP32 C++ firmware & WiFi HTTP/JSON bridge + mock server | Planned |
