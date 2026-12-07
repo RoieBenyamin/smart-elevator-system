@@ -1,18 +1,31 @@
 /**
  * Main Dashboard Application Controller for Single Simulation & Synchronized Algorithm Race.
+ *
+ * Uses strictly container-local progressive event-log scrolling (NEVER scrollIntoView)
+ * and in-place DOM updates during 60 FPS playback so manual scrolling is never hijacked.
  */
 
 const RACE_ALGORITHMS = ["fcfs", "scan", "smart_dd"];
+const LOG_NEAR_BOTTOM_PX = 24;
+
 const ALGO_LABELS = {
-  fcfs: "FCFS (First-Come, First-Served)",
+  fcfs: "FCFS (First Come, First Served)",
   scan: "SCAN (One-Way Sweep)",
   smart_dd: "Smart Destination Dispatch (DD)",
-  esp32: "ESP32 Remote Controller",
+  esp32: "ESP32 Remote (WiFi HTTP)",
+};
+
+const ELEVATOR_STATE_META = {
+  IDLE: { label: "Idle", cls: "state-idle" },
+  MOVING: { label: "Moving", cls: "state-moving" },
+  DOOR_OPENING: { label: "Opening", cls: "state-opening" },
+  BOARDING_ALIGHTING: { label: "Boarding", cls: "state-boarding" },
+  DOOR_CLOSING: { label: "Closing", cls: "state-closing" },
 };
 
 class DashboardApp {
   constructor() {
-    this.mode = "single"; // "single" | "race"
+    this.mode = "single";
     this.presets = [];
     this.activeConfig = null;
     this.activeRequests = [];
@@ -21,6 +34,12 @@ class DashboardApp {
     this.singleTimeline = null;
     this.raceTimelines = {};
     this.raceResult = null;
+
+    // Progressive Event Log state (container-only scroll, respects user scroll)
+    this.allOutputRows = [];
+    this.renderedLogCount = 0;
+    this.userScrolledUp = false;
+    this._meterElements = new Map();
 
     this.singleRenderer = new BuildingRenderer(document.getElementById("single-canvas"));
     this.raceRenderers = {
@@ -56,6 +75,9 @@ class DashboardApp {
     this.elRaceView = document.getElementById("race-view");
 
     this.elBtnPlayPause = document.getElementById("btn-play-pause");
+    this.elIconPlay = document.getElementById("icon-play");
+    this.elIconPause = document.getElementById("icon-pause");
+    this.elLabelPlayPause = document.getElementById("label-play-pause");
     this.elBtnRestart = document.getElementById("btn-restart");
     this.elBtnStepBack = document.getElementById("btn-step-back");
     this.elBtnStepFwd = document.getElementById("btn-step-fwd");
@@ -72,9 +94,11 @@ class DashboardApp {
     this.elKpiWait = document.getElementById("kpi-wait");
     this.elKpiRide = document.getElementById("kpi-ride");
     this.elKpiCompleted = document.getElementById("kpi-completed");
+    this.elKpiRetriesSub = document.getElementById("kpi-retries-sub");
     this.elMeters = document.getElementById("elevator-meters");
     this.elEventLog = document.getElementById("event-log");
     this.elLogCount = document.getElementById("log-count");
+    this.elBtnJumpLatest = document.getElementById("btn-jump-latest");
     this.elSingleTitle = document.getElementById("single-canvas-title");
     this.elRaceLeaderboard = document.getElementById("race-leaderboard-body");
     this.elRaceWinnerPill = document.getElementById("race-winner-pill");
@@ -131,6 +155,24 @@ class DashboardApp {
       this.playback.setSpeed(sp);
     });
 
+    // Track manual user scroll inside the Event Log container only
+    this.elEventLog.addEventListener(
+      "scroll",
+      () => {
+        const el = this.elEventLog;
+        const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+        this.userScrolledUp = distFromBottom > LOG_NEAR_BOTTOM_PX;
+        this.elBtnJumpLatest.classList.toggle("hidden", !this.userScrolledUp);
+      },
+      { passive: true }
+    );
+
+    this.elBtnJumpLatest.addEventListener("click", () => {
+      this.userScrolledUp = false;
+      this.elBtnJumpLatest.classList.add("hidden");
+      this.elEventLog.scrollTop = this.elEventLog.scrollHeight;
+    });
+
     window.addEventListener("resize", () => this.renderFrame(this.playback.currentTimeS));
   }
 
@@ -165,7 +207,9 @@ class DashboardApp {
     this.mode = mode;
     const isRace = mode === "race";
     this.elBtnModeSingle.classList.toggle("active", !isRace);
+    this.elBtnModeSingle.setAttribute("aria-selected", String(!isRace));
     this.elBtnModeRace.classList.toggle("active", isRace);
+    this.elBtnModeRace.setAttribute("aria-selected", String(isRace));
     this.elSingleView.classList.toggle("hidden", isRace);
     this.elRaceView.classList.toggle("hidden", !isRace);
 
@@ -208,7 +252,7 @@ class DashboardApp {
     const elevIds = b.elevators.map((e) => e.id).join(", ");
     this.elBuildingMeta.textContent =
       `${b.name} | Floors: ${floorRange} | Cars: ${b.elevators.length} (${elevIds}) | Seed: ${config.seed}`;
-    this.elConfigBadge.textContent = "✓ Contract Valid";
+    this.elConfigBadge.textContent = "Contract Valid";
     this.elConfigBadge.className = "badge ok";
   }
 
@@ -232,7 +276,7 @@ class DashboardApp {
       const resp = await fetch("/api/upload-config", { method: "POST", body: form });
       const data = await resp.json();
       if (!resp.ok) {
-        this.elConfigBadge.textContent = "✗ Invalid";
+        this.elConfigBadge.textContent = "Invalid";
         this.elConfigBadge.className = "badge err";
         this._showError(data.detail || "Invalid config.json");
         return;
@@ -307,7 +351,12 @@ class DashboardApp {
   async runSingleSimulation() {
     if (!this.activeConfig || this.activeRequests.length === 0) return;
     this._clearError();
-    this.switchMode("single");
+    this.mode = "single";
+    this.elBtnModeSingle.classList.add("active");
+    this.elBtnModeRace.classList.remove("active");
+    this.elSingleView.classList.remove("hidden");
+    this.elRaceView.classList.add("hidden");
+
     this.playback.pause();
     this._setStatus("Simulating…", true);
     try {
@@ -334,7 +383,8 @@ class DashboardApp {
       this.elSingleTitle.textContent =
         `${data.building.name} — ${ALGO_LABELS[data.algorithm] || data.algorithm}`;
       this._populateSingleSummary(data.summary);
-      this._populateEventLog(data.output_rows);
+      this._initElevatorMeters(data.building.elevators);
+      this._resetEventLog(data.output_rows);
       this.elBtnDownloadOut.disabled = false;
 
       this.playback.setDuration(this.singleTimeline.endTimeS);
@@ -408,7 +458,10 @@ class DashboardApp {
   }
 
   _updatePlayButton() {
-    this.elBtnPlayPause.textContent = this.playback.playing ? "⏸ Pause" : "▶ Play";
+    const isPlaying = this.playback.playing;
+    this.elIconPlay.classList.toggle("hidden", isPlaying);
+    this.elIconPause.classList.toggle("hidden", !isPlaying);
+    this.elLabelPlayPause.textContent = isPlaying ? "Pause" : "Play";
   }
 
   _populateSingleSummary(summary) {
@@ -416,26 +469,129 @@ class DashboardApp {
     this.elKpiWait.textContent = `${summary.avg_waiting_time_s.toFixed(2)}s`;
     this.elKpiRide.textContent = `${summary.avg_ride_time_s.toFixed(2)}s`;
     this.elKpiCompleted.textContent =
-      `${summary.completed_requests}/${summary.total_requests} (${summary.overflow_requeues} retries)`;
+      `${summary.completed_requests} / ${summary.total_requests}`;
+    const retryWord = summary.overflow_requeues === 1 ? "retry" : "retries";
+    this.elKpiRetriesSub.textContent = `${summary.overflow_requeues} ${retryWord}`;
   }
 
-  _populateEventLog(rows) {
-    this.elLogCount.textContent = `${rows.length} events`;
-    this.elEventLog.innerHTML = "";
-    const frag = document.createDocumentFragment();
-    for (const row of rows) {
-      const div = document.createElement("div");
-      div.className = "log-row";
-      div.dataset.time = String(row.time_s);
-      div.innerHTML = `
-        <span>${row.time_s.toFixed(2)}s</span>
-        <span>${row.request_id}</span>
-        <span class="ev-pill ${row.event}">${row.event}</span>
-        <span>${row.elevator_id} @ F${row.floor} (${row.src}→${row.dst})</span>
+  /**
+   * Build elevator load meter DOM nodes once per simulation for zero-reflow 60 FPS updates.
+   */
+  _initElevatorMeters(elevators) {
+    this.elMeters.innerHTML = "";
+    this._meterElements.clear();
+
+    for (const elev of elevators) {
+      const item = document.createElement("div");
+      item.className = "meter-item";
+      item.innerHTML = `
+        <div class="meter-top">
+          <div class="meter-left">
+            <span class="meter-id">${elev.id}</span>
+            <span class="meter-floor">F${elev.initial_floor}</span>
+            <span class="state-pill state-idle">Idle</span>
+          </div>
+          <span class="meter-pax">0/${elev.max_persons} pax</span>
+        </div>
+        <div class="meter-bar">
+          <div class="meter-fill" style="width:0%"></div>
+        </div>
       `;
-      frag.appendChild(div);
+      this.elMeters.appendChild(item);
+      this._meterElements.set(elev.id, {
+        floorEl: item.querySelector(".meter-floor"),
+        stateEl: item.querySelector(".state-pill"),
+        paxEl: item.querySelector(".meter-pax"),
+        fillEl: item.querySelector(".meter-fill"),
+      });
     }
-    this.elEventLog.appendChild(frag);
+  }
+
+  _updateElevatorMeters(cars) {
+    for (const car of cars) {
+      const refs = this._meterElements.get(car.id);
+      if (!refs) continue;
+      const meta = ELEVATOR_STATE_META[car.status] || {
+        label: car.status,
+        cls: "state-idle",
+      };
+      refs.floorEl.textContent = `F${Math.round(car.floorPos)}`;
+      refs.stateEl.textContent = meta.label;
+      refs.stateEl.className = `state-pill ${meta.cls}`;
+      refs.paxEl.textContent = `${car.persons}/${car.spec.max_persons} pax`;
+
+      const pct = Math.min(100, (car.persons / Math.max(1, car.spec.max_persons)) * 100);
+      refs.fillEl.style.width = `${pct.toFixed(0)}%`;
+      refs.fillEl.className =
+        pct >= 90 ? "meter-fill full" : pct >= 65 ? "meter-fill warn" : "meter-fill";
+    }
+  }
+
+  _resetEventLog(rows) {
+    this.allOutputRows = [...rows].sort((a, b) => a.time_s - b.time_s);
+    this.renderedLogCount = 0;
+    this.userScrolledUp = false;
+    this.elEventLog.innerHTML = "";
+    this.elBtnJumpLatest.classList.add("hidden");
+    this.elLogCount.textContent = `0 / ${this.allOutputRows.length}`;
+  }
+
+  _createLogRowElement(row) {
+    const div = document.createElement("div");
+    div.className = "log-row";
+    div.innerHTML = `
+      <span>${row.time_s.toFixed(2)}s</span>
+      <span>${row.request_id}</span>
+      <span class="ev-pill ${row.event}">${row.event}</span>
+      <span>${row.elevator_id} @ F${row.floor} (${row.src}→${row.dst})</span>
+    `;
+    return div;
+  }
+
+  /**
+   * Append newly reached events to the Event Log container.
+   * Only scrolls logEl internally when new events arrive AND user is near bottom.
+   */
+  _syncEventLog(timeS) {
+    const total = this.allOutputRows.length;
+    if (total === 0) return;
+
+    // Count how many events have occurred up to timeS
+    let targetCount = 0;
+    while (
+      targetCount < total &&
+      this.allOutputRows[targetCount].time_s <= timeS + 0.001
+    ) {
+      targetCount++;
+    }
+
+    // If user scrubbed backward, rebuild cleanly up to targetCount
+    if (targetCount < this.renderedLogCount) {
+      this.elEventLog.innerHTML = "";
+      this.renderedLogCount = 0;
+    }
+
+    if (targetCount > this.renderedLogCount) {
+      const frag = document.createDocumentFragment();
+      for (let i = this.renderedLogCount; i < targetCount; i++) {
+        frag.appendChild(this._createLogRowElement(this.allOutputRows[i]));
+      }
+      this.elEventLog.appendChild(frag);
+      this.renderedLogCount = targetCount;
+      this.elLogCount.textContent = `${targetCount} / ${total}`;
+
+      // Highlight latest event only
+      const prevActive = this.elEventLog.querySelector(".log-row.active-event");
+      if (prevActive) prevActive.classList.remove("active-event");
+      if (this.elEventLog.lastElementChild) {
+        this.elEventLog.lastElementChild.classList.add("active-event");
+      }
+
+      // Container-only auto-scroll ONLY when user has not scrolled up
+      if (!this.userScrolledUp) {
+        this.elEventLog.scrollTop = this.elEventLog.scrollHeight;
+      }
+    }
   }
 
   _populateLeaderboard(leaderboard) {
@@ -481,8 +637,8 @@ class DashboardApp {
     if (this.mode === "single" && this.singleTimeline) {
       const snap = this.singleTimeline.sampleAt(timeS);
       this.singleRenderer.render(this.singleTimeline.building, snap);
-      this._renderElevatorMeters(snap.cars);
-      this._highlightCurrentLog(timeS);
+      this._updateElevatorMeters(snap.cars);
+      this._syncEventLog(timeS);
     } else if (this.mode === "race" && this.raceResult) {
       for (const alg of RACE_ALGORITHMS) {
         const tl = this.raceTimelines[alg];
@@ -497,40 +653,6 @@ class DashboardApp {
             `<small>${snap.liveAvgTotalS.toFixed(1)}s avg</small>`;
         }
       }
-    }
-  }
-
-  _renderElevatorMeters(cars) {
-    let html = "";
-    for (const car of cars) {
-      const pct = Math.min(100, (car.persons / Math.max(1, car.spec.max_persons)) * 100);
-      const cls = pct >= 90 ? "full" : pct >= 65 ? "warn" : "";
-      html += `
-        <div class="meter-item">
-          <div class="meter-top">
-            <span>${car.id} • F${Math.round(car.floorPos)} (${car.status})</span>
-            <span>${car.persons}/${car.spec.max_persons} pax</span>
-          </div>
-          <div class="meter-bar">
-            <div class="meter-fill ${cls}" style="width:${pct.toFixed(0)}%"></div>
-          </div>
-        </div>
-      `;
-    }
-    this.elMeters.innerHTML = html;
-  }
-
-  _highlightCurrentLog(timeS) {
-    const rows = this.elEventLog.children;
-    let lastActive = null;
-    for (let i = 0; i < rows.length; i++) {
-      const t = parseFloat(rows[i].dataset.time);
-      const isPast = t <= timeS + 0.01;
-      rows[i].classList.toggle("active-event", isPast && Math.abs(timeS - t) <= 1.2);
-      if (isPast) lastActive = rows[i];
-    }
-    if (lastActive && this.playback.playing) {
-      lastActive.scrollIntoView({ block: "nearest" });
     }
   }
 

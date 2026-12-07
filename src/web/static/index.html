@@ -9,16 +9,38 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <div class="brand-logo" aria-hidden="true">▲▼</div>
-      <div>
+      <div class="brand-logo" aria-hidden="true">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3v18" />
+          <path d="m7 8 5-5 5 5" />
+          <path d="m7 16 5 5 5-5" />
+        </svg>
+      </div>
+      <div class="brand-text">
         <h1>Smart Elevator Allocation System</h1>
         <p class="subtitle">Destination Dispatch Optimizer • Exact Linear Kinematics • CONTRACT.md Verified</p>
       </div>
     </div>
 
     <div class="mode-switch" role="tablist" aria-label="Visualization mode">
-      <button id="btn-mode-single" class="mode-btn active" role="tab" aria-selected="true">Single Simulation</button>
-      <button id="btn-mode-race" class="mode-btn" role="tab" aria-selected="false">Algorithm Race 🏆</button>
+      <button id="btn-mode-single" class="mode-btn active" role="tab" aria-selected="true">
+        <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="4" y="3" width="16" height="18" rx="2" />
+          <path d="M9 3v18M15 3v18" />
+        </svg>
+        <span>Single Simulation</span>
+      </button>
+      <button id="btn-mode-race" class="mode-btn" role="tab" aria-selected="false">
+        <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6" />
+          <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18" />
+          <path d="M4 22h16" />
+          <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22" />
+          <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" />
+          <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" />
+        </svg>
+        <span>Algorithm Race</span>
+      </button>
     </div>
 
     <div class="status-group">
@@ -27,12 +49,12 @@
   </header>
 
   <main class="workspace">
-    <!-- Left Configuration Sidebar -->
+    <!-- Left Configuration Sidebar (Independently Scrollable) -->
     <aside class="sidebar">
       <section class="card">
         <div class="card-header">
           <h2>1. Building Config</h2>
-          <span id="config-badge" class="badge ok">✓ Contract Valid</span>
+          <span id="config-badge" class="badge ok">Contract Valid</span>
         </div>
         <label class="field">
           <span>Preset Building</span>
@@ -40,7 +62,12 @@
         </label>
         <div class="btn-row">
           <label class="btn secondary file-btn">
-            Upload config.json
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="17 8 12 3 7 8" />
+              <line x1="12" y1="3" x2="12" y2="15" />
+            </svg>
+            <span>Upload config.json</span>
             <input id="input-config-file" type="file" accept=".json,application/json" hidden />
           </label>
         </div>
@@ -76,13 +103,31 @@
           </label>
         </div>
         <div class="btn-row">
-          <button id="btn-generate" class="btn secondary">Generate Traffic</button>
+          <button id="btn-generate" class="btn secondary">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
+              <path d="M21 3v5h-5" />
+            </svg>
+            <span>Generate</span>
+          </button>
           <label class="btn secondary file-btn">
-            Upload CSV
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="17 8 12 3 7 8" />
+              <line x1="12" y1="3" x2="12" y2="15" />
+            </svg>
+            <span>Upload CSV</span>
             <input id="input-requests-file" type="file" accept=".csv,text/csv" hidden />
           </label>
         </div>
-        <button id="btn-download-requests" class="btn ghost full-width" disabled>Download requests.csv</button>
+        <button id="btn-download-requests" class="btn ghost full-width" disabled>
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" y1="15" x2="12" y2="3" />
+          </svg>
+          <span>Download requests.csv</span>
+        </button>
       </section>
 
       <section class="card">
@@ -92,10 +137,10 @@
         <label class="field">
           <span>Algorithm (Single Mode)</span>
           <select id="algorithm-select">
-            <option value="smart_dd">Smart Destination Dispatch (Marginal Cost)</option>
-            <option value="scan">SCAN (One-Way Sweep Baseline)</option>
-            <option value="fcfs">FCFS (First-Come First-Served Baseline)</option>
-            <option value="esp32">ESP32 Remote Controller (WiFi HTTP)</option>
+            <option value="smart_dd">Smart Destination Dispatch (DD)</option>
+            <option value="scan">SCAN (One-Way Sweep)</option>
+            <option value="fcfs">FCFS (First Come, First Served)</option>
+            <option value="esp32">ESP32 Remote (WiFi HTTP)</option>
           </select>
         </label>
         <label id="esp32-url-field" class="field hidden">
@@ -103,22 +148,54 @@
           <input id="input-esp32-url" type="text" placeholder="http://192.168.1.50 or http://127.0.0.1:8081" value="http://127.0.0.1:8081" />
         </label>
         <div class="btn-stack">
-          <button id="btn-run-single" class="btn primary full-width">▶ Run Simulation</button>
-          <button id="btn-run-race" class="btn accent full-width">🏁 Run 3-Way Algorithm Race</button>
-          <button id="btn-download-output" class="btn ghost full-width" disabled>⬇ Download output.csv</button>
+          <button id="btn-run-single" class="btn primary full-width">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="6 4 20 12 6 20 6 4" />
+            </svg>
+            <span>Run Simulation</span>
+          </button>
+          <button id="btn-run-race" class="btn accent full-width">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
+              <line x1="4" y1="22" x2="4" y2="15" />
+            </svg>
+            <span>Run 3-Way Algorithm Race</span>
+          </button>
+          <button id="btn-download-output" class="btn ghost full-width" disabled>
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            <span>Download output.csv</span>
+          </button>
         </div>
       </section>
 
       <div id="error-banner" class="error-banner hidden" role="alert"></div>
     </aside>
 
-    <!-- Center Animation Stage -->
+    <!-- Main Animation & Telemetry Stage -->
     <section class="stage-column">
-      <!-- Playback Controls Bar -->
+      <!-- Always-Visible Playback Controls Bar -->
       <div class="transport-bar card">
         <div class="transport-buttons">
-          <button id="btn-play-pause" class="btn primary icon-btn" title="Play / Pause" disabled>▶ Play</button>
-          <button id="btn-restart" class="btn secondary icon-btn" title="Restart to t=0" disabled>⟲</button>
+          <button id="btn-play-pause" class="btn primary icon-btn" title="Play / Pause" disabled>
+            <svg id="icon-play" class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="6 4 20 12 6 20 6 4" />
+            </svg>
+            <svg id="icon-pause" class="icon-sm hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="6" y="4" width="4" height="16" />
+              <rect x="14" y="4" width="4" height="16" />
+            </svg>
+            <span id="label-play-pause">Play</span>
+          </button>
+          <button id="btn-restart" class="btn secondary icon-btn" title="Restart to t=0" disabled>
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+              <path d="M3 3v5h5" />
+            </svg>
+          </button>
           <button id="btn-step-back" class="btn secondary icon-btn" title="Step -2s" disabled>−2s</button>
           <button id="btn-step-fwd" class="btn secondary icon-btn" title="Step +2s" disabled>+2s</button>
         </div>
@@ -146,7 +223,7 @@
               <span><i class="dot waiting"></i> Waiting</span>
               <span><i class="dot riding"></i> Onboard</span>
               <span><i class="dot door-open"></i> Doors Open</span>
-              <span><i class="dot skipped"></i> Skipped Floor</span>
+              <span><i class="dot skipped"></i> Skipped</span>
             </div>
           </div>
           <div class="canvas-container">
@@ -169,20 +246,26 @@
               <strong id="kpi-ride" class="kpi-value">--</strong>
             </div>
             <div class="kpi-card">
-              <span class="kpi-label">Completed / Retries</span>
+              <span class="kpi-label">Completed</span>
               <strong id="kpi-completed" class="kpi-value">--</strong>
+              <span id="kpi-retries-sub" class="kpi-sub">0 retries</span>
             </div>
           </div>
 
           <div class="card load-panel">
-            <h3>Live Elevator Load &amp; Utilization</h3>
+            <div class="panel-header compact">
+              <h3>Live Elevator Load &amp; Utilization</h3>
+            </div>
             <div id="elevator-meters" class="meters-list"></div>
           </div>
 
           <div class="card log-panel">
-            <div class="panel-header">
+            <div class="panel-header compact">
               <h3>Step-by-Step Event Log</h3>
-              <span id="log-count" class="badge neutral">0 events</span>
+              <div class="log-header-actions">
+                <button id="btn-jump-latest" class="jump-pill hidden" type="button">↓ Latest</button>
+                <span id="log-count" class="badge neutral">0 events</span>
+              </div>
             </div>
             <div id="event-log" class="event-log"></div>
           </div>
@@ -233,25 +316,37 @@
         </div>
 
         <div class="card leaderboard-panel">
-          <div class="panel-header">
-            <h3>🏆 Synchronized Race Leaderboard (Identical Config &amp; Requests)</h3>
+          <div class="panel-header compact">
+            <h3 class="inline-title">
+              <svg class="icon-sm trophy-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6" />
+                <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18" />
+                <path d="M4 22h16" />
+                <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22" />
+                <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" />
+                <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" />
+              </svg>
+              <span>Synchronized Race Leaderboard (Identical Config &amp; Requests)</span>
+            </h3>
             <span id="race-winner-pill" class="badge ok">Run Race to Compare</span>
           </div>
-          <table class="race-table">
-            <thead>
-              <tr>
-                <th>Rank</th>
-                <th>Algorithm</th>
-                <th>Avg Total Time (Primary)</th>
-                <th>Avg Wait</th>
-                <th>Avg Ride</th>
-                <th>P95 Total</th>
-                <th>Overflow Retries</th>
-                <th>vs. FCFS</th>
-              </tr>
-            </thead>
-            <tbody id="race-leaderboard-body"></tbody>
-          </table>
+          <div class="table-scroll">
+            <table class="race-table">
+              <thead>
+                <tr>
+                  <th>Rank</th>
+                  <th>Algorithm</th>
+                  <th>Avg Total Time (Primary)</th>
+                  <th>Avg Wait</th>
+                  <th>Avg Ride</th>
+                  <th>P95 Total</th>
+                  <th>Retries</th>
+                  <th>vs. FCFS</th>
+                </tr>
+              </thead>
+              <tbody id="race-leaderboard-body"></tbody>
+            </table>
+          </div>
         </div>
       </div>
     </section>
