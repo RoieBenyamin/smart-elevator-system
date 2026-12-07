@@ -15,12 +15,15 @@ from src.constants import (
     CSV_ENCODING,
     DEFAULT_REQUEST_COUNT,
     DEFAULT_SIMULATION_DURATION_S,
+    ESP32_MOCK_DEFAULT_HOST,
+    ESP32_MOCK_DEFAULT_PORT,
     EXAMPLE_CONFIG_PATH,
     PROFILE_MIXED,
     VALID_TRAFFIC_PROFILES,
     WEB_DEFAULT_HOST,
     WEB_DEFAULT_PORT,
 )
+from src.esp32 import create_esp32_mock_app
 from src.generator import RequestGenerator, TrafficProfile
 from src.simulator import SimulationEngine
 from src.validation import ContractValidationError, ContractValidator
@@ -72,7 +75,10 @@ def _handle_simulate(args: argparse.Namespace) -> int:
     config = validator.validate_config_file(Path(args.config))
     requests = validator.validate_requests_csv(Path(args.requests), config)
 
-    allocator = AlgorithmFactory.create(args.algorithm)
+    allocator = AlgorithmFactory.create(
+        args.algorithm,
+        esp32_url=getattr(args, "esp32_url", None),
+    )
     engine = SimulationEngine(
         config=config,
         allocator=allocator,
@@ -116,6 +122,26 @@ def _handle_web(args: argparse.Namespace) -> int:
         "(Ctrl+C to stop)"
     )
     uvicorn.run(create_app(), host=args.host, port=args.port)
+    return CLI_EXIT_OK
+
+
+def _handle_esp32_mock(args: argparse.Namespace) -> int:
+    """
+    Launch the local Python ESP32 Mock/Loopback HTTP server for hardware-free
+    testing of the WiFi HTTP/JSON allocation protocol.
+
+    Input:
+        args (argparse.Namespace): Parsed CLI arguments (host, port).
+    Output:
+        int: Process exit code (CLI_EXIT_OK upon clean shutdown).
+    """
+    import uvicorn
+
+    print(
+        f"Starting ESP32 Mock/Loopback HTTP server at http://{args.host}:{args.port} "
+        "(Ctrl+C to stop)"
+    )
+    uvicorn.run(create_esp32_mock_app(), host=args.host, port=args.port)
     return CLI_EXIT_OK
 
 
@@ -206,6 +232,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=ALGO_SMART_DD,
         help="Allocation algorithm to run.",
     )
+    sim_parser.add_argument(
+        "--esp32-url",
+        type=str,
+        default=None,
+        help="Base HTTP URL of ESP32 controller (required when --algorithm esp32).",
+    )
     sim_parser.set_defaults(handler=_handle_simulate)
 
     web_parser = subparsers.add_parser(
@@ -225,6 +257,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="Bind TCP port.",
     )
     web_parser.set_defaults(handler=_handle_web)
+
+    mock_parser = subparsers.add_parser(
+        "esp32-mock",
+        help="Run the local ESP32 loopback HTTP server for PC-only protocol testing.",
+    )
+    mock_parser.add_argument(
+        "--host",
+        type=str,
+        default=ESP32_MOCK_DEFAULT_HOST,
+        help="Bind host address.",
+    )
+    mock_parser.add_argument(
+        "--port",
+        type=int,
+        default=ESP32_MOCK_DEFAULT_PORT,
+        help="Bind TCP port.",
+    )
+    mock_parser.set_defaults(handler=_handle_esp32_mock)
 
     return parser
 
