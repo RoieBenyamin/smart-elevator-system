@@ -75,6 +75,16 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
+### Generate Deterministic Requests (`requests.csv`)
+```bash
+python main.py generate \
+  --config contracts/examples/example.config.json \
+  --output output/requests.csv \
+  --count 100 \
+  --duration 600 \
+  --profile morning_up_peak
+```
+
 ### Run Tests
 ```bash
 pytest -v
@@ -112,7 +122,7 @@ This repository follows a clean trunk/develop branching model with **Conventiona
 | `#1` | Ilay | Repo structure, Git workflow, `CONTRACT.md`, JSON Schema & constants | Done |
 | `#2` | Roie | `OPTIMIZATION_PROBLEM.md`, `HLD.md`, `LLD.md` & initial `TESTING.md` | Done |
 | `#3` | Ilay | Domain models & strict Contract Validator (Schema + Section 13) | Done |
-| `#4` | Roie | Deterministic `requests.csv` generator & traffic profiles | Planned |
+| `#4` | Roie | Deterministic `requests.csv` generator & traffic profiles | Done |
 | `#5` | Ilay | Kinematics physics engine & discrete-event simulator | Planned |
 | `#6` | Roie | Strategy Pattern (`AllocationAlgorithm`) + FCFS & SCAN baselines | Planned |
 | `#7` | Roie | Smart Destination Dispatch (Marginal Cost Insertion) | Planned |

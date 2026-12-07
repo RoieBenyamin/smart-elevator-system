@@ -1,0 +1,171 @@
+"""Traffic profile definitions and deterministic floor/time sampling helpers."""
+
+from __future__ import annotations
+
+import random
+from enum import Enum
+from typing import Final, Optional
+
+from src.constants import (
+    BUILDING_TYPE_RESIDENTIAL,
+    DEFAULT_GROUND_FLOOR,
+    EVENING_PEAK_LOBBY_DEST_PROB,
+    HALF_FACTOR,
+    MIN_VALID_TIME_S,
+    MIXED_LOBBY_ORIGIN_SPLIT,
+    MIXED_LOBBY_TRIP_PROB,
+    MORNING_PEAK_LOBBY_ORIGIN_PROB,
+    PEAK_BETA_SHAPE_HIGH,
+    PEAK_BETA_SHAPE_LOW,
+    PROFILE_EVENING_DOWN_PEAK,
+    PROFILE_MIXED,
+    PROFILE_MORNING_UP_PEAK,
+    PROFILE_STRESS_TEST,
+    STRESS_BURST_CENTERS,
+    STRESS_BURST_PROB,
+    STRESS_BURST_WINDOW_FRACTION,
+    STRESS_LOBBY_TRIP_PROB,
+)
+from src.models import BuildingConfig
+
+
+MAX_UNIT_FRACTION: Final[float] = 1.0
+
+
+class TrafficProfile(str, Enum):
+    """
+    Supported synthetic traffic profiles for deterministic request generation.
+
+    Input:
+        value (str): Canonical profile name matching src/constants.py.
+    Output:
+        TrafficProfile: Enum member representing the selected traffic pattern.
+    """
+
+    MORNING_UP_PEAK = PROFILE_MORNING_UP_PEAK
+    EVENING_DOWN_PEAK = PROFILE_EVENING_DOWN_PEAK
+    MIXED = PROFILE_MIXED
+    STRESS_TEST = PROFILE_STRESS_TEST
+
+
+def resolve_lobby_floor(building: BuildingConfig) -> int:
+    """
+    Determine the effective lobby floor from BuildingMetadata or building bounds.
+
+    Input:
+        building (BuildingConfig): Validated building configuration.
+    Output:
+        int: Lobby floor number guaranteed to exist inside building.floors.
+    """
+    if (
+        building.metadata is not None
+        and building.metadata.lobby_floor is not None
+    ):
+        return building.metadata.lobby_floor
+    if building.floors.contains(DEFAULT_GROUND_FLOOR):
+        return DEFAULT_GROUND_FLOOR
+    return building.floors.min_floor
+
+
+def sample_arrival_time(
+    rng: random.Random,
+    duration_s: float,
+    profile: TrafficProfile,
+) -> float:
+    """
+    Sample a deterministic request arrival timestamp within [0, duration_s]
+    according to the active traffic profile.
+
+    Input:
+        rng (random.Random): Isolated seeded RNG instance.
+        duration_s (float): Total generation time horizon in seconds (>= 0).
+        profile (TrafficProfile): Active traffic profile.
+    Output:
+        float: Sampled arrival timestamp clamped to [0.0, duration_s].
+    """
+    if duration_s <= MIN_VALID_TIME_S:
+        return MIN_VALID_TIME_S
+
+    if profile == TrafficProfile.MORNING_UP_PEAK:
+        fraction = rng.betavariate(PEAK_BETA_SHAPE_LOW, PEAK_BETA_SHAPE_HIGH)
+        return fraction * duration_s
+
+    if profile == TrafficProfile.EVENING_DOWN_PEAK:
+        fraction = rng.betavariate(PEAK_BETA_SHAPE_HIGH, PEAK_BETA_SHAPE_LOW)
+        return fraction * duration_s
+
+    if profile == TrafficProfile.STRESS_TEST:
+        if rng.random() < STRESS_BURST_PROB:
+            center_fraction = rng.choice(STRESS_BURST_CENTERS)
+            half_window = STRESS_BURST_WINDOW_FRACTION * HALF_FACTOR
+            raw_fraction = rng.uniform(
+                center_fraction - half_window,
+                center_fraction + half_window,
+            )
+            clamped = max(MIN_VALID_TIME_S, min(MAX_UNIT_FRACTION, raw_fraction))
+            return clamped * duration_s
+        return rng.uniform(MIN_VALID_TIME_S, duration_s)
+
+    return rng.uniform(MIN_VALID_TIME_S, duration_s)
+
+
+def sample_trip_pair(
+    rng: random.Random,
+    all_pairs: tuple[tuple[int, int], ...],
+    from_lobby_pairs: tuple[tuple[int, int], ...],
+    to_lobby_pairs: tuple[tuple[int, int], ...],
+    interfloor_pairs: tuple[tuple[int, int], ...],
+    profile: TrafficProfile,
+    building_type: Optional[str],
+) -> tuple[int, int]:
+    """
+    Select a guaranteed co-servable (src, dst) pair consistent with the chosen
+    traffic profile and building type metadata.
+
+    Input:
+        rng (random.Random): Isolated seeded RNG instance.
+        all_pairs (tuple[tuple[int, int], ...]): All valid co-servable (src, dst) pairs.
+        from_lobby_pairs (tuple[tuple[int, int], ...]): Co-servable pairs starting at lobby.
+        to_lobby_pairs (tuple[tuple[int, int], ...]): Co-servable pairs ending at lobby.
+        interfloor_pairs (tuple[tuple[int, int], ...]): Co-servable non-lobby pairs.
+        profile (TrafficProfile): Active traffic profile.
+        building_type (Optional[str]): Optional BuildingMetadata.building_type hint.
+    Output:
+        tuple[int, int]: Selected co-servable (src, dst) pair with src != dst.
+    """
+    roll = rng.random()
+
+    if profile == TrafficProfile.MORNING_UP_PEAK:
+        # In residential buildings morning rush flows down to lobby; otherwise up from lobby
+        if building_type == BUILDING_TYPE_RESIDENTIAL:
+            preferred = to_lobby_pairs or from_lobby_pairs
+        else:
+            preferred = from_lobby_pairs
+        if preferred and roll < MORNING_PEAK_LOBBY_ORIGIN_PROB:
+            return rng.choice(preferred)
+        return rng.choice(interfloor_pairs or all_pairs)
+
+    if profile == TrafficProfile.EVENING_DOWN_PEAK:
+        if building_type == BUILDING_TYPE_RESIDENTIAL:
+            preferred = from_lobby_pairs or to_lobby_pairs
+        else:
+            preferred = to_lobby_pairs
+        if preferred and roll < EVENING_PEAK_LOBBY_DEST_PROB:
+            return rng.choice(preferred)
+        return rng.choice(interfloor_pairs or all_pairs)
+
+    if profile == TrafficProfile.STRESS_TEST:
+        lobby_pairs = from_lobby_pairs + to_lobby_pairs
+        if lobby_pairs and roll < STRESS_LOBBY_TRIP_PROB:
+            return rng.choice(lobby_pairs)
+        return rng.choice(all_pairs)
+
+    # MIXED profile: balanced lobby and inter-floor trips
+    if roll < MIXED_LOBBY_TRIP_PROB:
+        if rng.random() < MIXED_LOBBY_ORIGIN_SPLIT and from_lobby_pairs:
+            return rng.choice(from_lobby_pairs)
+        if to_lobby_pairs:
+            return rng.choice(to_lobby_pairs)
+        if from_lobby_pairs:
+            return rng.choice(from_lobby_pairs)
+    return rng.choice(interfloor_pairs or all_pairs)

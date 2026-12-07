@@ -178,8 +178,17 @@ VALID_TRAFFIC_PROFILES: Final[frozenset[str]] = frozenset(
 MORNING_PEAK_LOBBY_ORIGIN_PROB: Final[float] = 0.80
 EVENING_PEAK_LOBBY_DEST_PROB: Final[float] = 0.80
 MIXED_LOBBY_TRIP_PROB: Final[float] = 0.40
+MIXED_LOBBY_ORIGIN_SPLIT: Final[float] = 0.50
 STRESS_BURST_PROB: Final[float] = 0.65
 STRESS_BURST_WINDOW_FRACTION: Final[float] = 0.15
+STRESS_BURST_CENTERS: Final[tuple[float, ...]] = (0.15, 0.50, 0.85)
+STRESS_LOBBY_TRIP_PROB: Final[float] = 0.70
+DEFAULT_GROUND_FLOOR: Final[int] = 0
+MIN_REQUEST_COUNT: Final[int] = 1
+PEAK_BETA_SHAPE_LOW: Final[float] = 2.0
+PEAK_BETA_SHAPE_HIGH: Final[float] = 3.0
+CLI_EXIT_OK: Final[int] = 0
+CLI_EXIT_ERROR: Final[int] = 1
 
 # ==============================================================================
 # Allocation Algorithms
