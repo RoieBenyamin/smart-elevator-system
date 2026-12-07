@@ -91,7 +91,7 @@ python main.py simulate \
   --config contracts/examples/example.config.json \
   --requests output/requests.csv \
   --output output/output.csv \
-  --algorithm scan
+  --algorithm smart_dd
 ```
 
 ### Run Tests
@@ -134,7 +134,7 @@ This repository follows a clean trunk/develop branching model with **Conventiona
 | `#4` | Roie | Deterministic `requests.csv` generator & traffic profiles | Done |
 | `#5` | Ilay | Kinematics physics engine & discrete-event simulator | Done |
 | `#6` | Roie | Strategy Pattern (`AllocationAlgorithm`) + FCFS & SCAN baselines | Done |
-| `#7` | Roie | Smart Destination Dispatch (Marginal Cost Insertion) | Planned |
+| `#7` | Roie | Smart Destination Dispatch (Marginal Cost Insertion) | Done |
 | `#8` | Ilay | 60 FPS Web GUI + synchronized Algorithm Race mode | Planned |
 | `#9` | Roie | ESP32 C++ firmware & WiFi HTTP/JSON bridge + mock server | Planned |
 | `#10` | Ilay | Finalize `docs/TESTING.md` & full pytest suite | Planned |

@@ -9,7 +9,7 @@ from typing import Optional
 
 from src.algorithms import AlgorithmFactory
 from src.constants import (
-    ALGO_SCAN,
+    ALGO_SMART_DD,
     CLI_EXIT_ERROR,
     CLI_EXIT_OK,
     CSV_ENCODING,
@@ -181,7 +181,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--algorithm",
         type=str,
         choices=list(AlgorithmFactory.list_available()),
-        default=ALGO_SCAN,
+        default=ALGO_SMART_DD,
         help="Allocation algorithm to run.",
     )
     sim_parser.set_defaults(handler=_handle_simulate)

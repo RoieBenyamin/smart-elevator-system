@@ -298,12 +298,14 @@ classDiagram
     }
 
     class SmartDestinationDispatchAlgorithm {
-        -KinematicsEngine _kinematics
+        -dict~str, int~ _exclusive_floor_counts
+        -Optional~int~ _lobby_floor
+        -Optional~str~ _building_type
         +initialize(config: SimulationConfig) None
         +allocate(request: Request) Response
         +update_state(state: ElevatorState) None
-        -evaluate_insertion_cost(shadow: ShadowElevator, request: Request) InsertionEvaluation
-        -build_directional_route(shadow: ShadowElevator, src: int, dst: int) list~int~
+        +evaluate_candidate(shadow: ShadowElevator, request: Request, eligible_count: int) InsertionEvaluation
+        -_simulate_rollout(shadow: ShadowElevator, passengers: list, request_time_s: float) RolloutOutcome
     }
 
     class ESP32RemoteAlgorithm {

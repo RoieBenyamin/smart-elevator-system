@@ -7,7 +7,8 @@ from typing import Optional
 from src.algorithms.base import AllocationAlgorithm
 from src.algorithms.fcfs import FCFSAlgorithm
 from src.algorithms.scan import SCANAlgorithm
-from src.constants import ALGO_FCFS, ALGO_SCAN
+from src.algorithms.smart_dd import SmartDestinationDispatchAlgorithm
+from src.constants import ALGO_FCFS, ALGO_SCAN, ALGO_SMART_DD
 
 
 class AlgorithmFactory:
@@ -31,7 +32,7 @@ class AlgorithmFactory:
         Output:
             tuple[str, ...]: Registered algorithm identifiers.
         """
-        return (ALGO_FCFS, ALGO_SCAN)
+        return (ALGO_FCFS, ALGO_SCAN, ALGO_SMART_DD)
 
     @staticmethod
     def create(
@@ -42,7 +43,7 @@ class AlgorithmFactory:
         Instantiate a concrete AllocationAlgorithm by its canonical name.
 
         Input:
-            algorithm_name (str): Canonical name ('fcfs', 'scan', etc.).
+            algorithm_name (str): Canonical name ('fcfs', 'scan', 'smart_dd').
             esp32_url (Optional[str]): Optional base URL reserved for remote ESP32 mode.
         Output:
             AllocationAlgorithm: Newly constructed algorithm strategy instance.
@@ -53,6 +54,8 @@ class AlgorithmFactory:
             return FCFSAlgorithm()
         if normalized == ALGO_SCAN:
             return SCANAlgorithm()
+        if normalized == ALGO_SMART_DD:
+            return SmartDestinationDispatchAlgorithm()
         raise ValueError(
             f"Unknown algorithm '{algorithm_name}'. "
             f"Available: {list(AlgorithmFactory.list_available())}."

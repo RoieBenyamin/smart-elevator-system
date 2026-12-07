@@ -8,12 +8,20 @@ from src.algorithms.base import (
 from src.algorithms.factory import AlgorithmFactory
 from src.algorithms.fcfs import FCFSAlgorithm
 from src.algorithms.scan import SCANAlgorithm
+from src.algorithms.smart_dd import (
+    InsertionEvaluation,
+    RolloutOutcome,
+    SmartDestinationDispatchAlgorithm,
+)
 
 __all__ = [
     "AlgorithmFactory",
     "AllocationAlgorithm",
     "FCFSAlgorithm",
+    "InsertionEvaluation",
+    "RolloutOutcome",
     "SCANAlgorithm",
     "ShadowElevator",
     "ShadowPassenger",
+    "SmartDestinationDispatchAlgorithm",
 ]
