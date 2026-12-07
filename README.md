@@ -42,24 +42,61 @@ See [docs/RESULTS.md](docs/RESULTS.md) for the complete 12-scenario breakdown, W
 
 ## How to Run
 
-Every command below is a single line and copy-paste ready across **Windows** (Git Bash, PowerShell, CMD) and **Linux/macOS**.
+Every command below is a single line and copy-paste ready across **Windows** (PowerShell, Git Bash, CMD) and **macOS / Linux**.
 
-### Prerequisites & Installation
+### Prerequisites & Installation (Step-by-Step with `.venv`)
+
 - **Python 3.11+**
 
+**Step 1 — Clone the repository and enter the project directory:**
 ```bash
-pip install -r requirements.txt
+git clone https://github.com/RoieBenyamin/smart-elevator-system.git
+cd smart-elevator-system
 ```
+
+**Step 2 — Create a virtual environment:**
+```bash
+python -m venv .venv
+```
+
+**Step 3 — Activate the virtual environment:**
+- **Windows (PowerShell):**
+  ```powershell
+  .\.venv\Scripts\Activate.ps1
+  ```
+- **Windows (Git Bash):**
+  ```bash
+  source .venv/Scripts/activate
+  ```
+- **Windows (CMD):**
+  ```cmd
+  .venv\Scripts\activate.bat
+  ```
+- **macOS / Linux:**
+  ```bash
+  source .venv/bin/activate
+  ```
+
+> **Windows PowerShell Tip:** If script execution is restricted, either run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once, or invoke Python directly without activating via `.\.venv\Scripts\python.exe` (for example, `.\.venv\Scripts\python.exe main.py web`).
+
+**Step 4 — Install dependencies inside the active environment:**
+```bash
+python -m pip install -r requirements.txt
+```
+
+---
+
+All commands below assume the `.venv` virtual environment is active.
 
 ### Option 1: Interactive 60 FPS Web GUI (Recommended)
 ```bash
 python main.py web --host 127.0.0.1 --port 8000
 ```
-Open **http://127.0.0.1:8000** in your browser to:
-- **Run a Single Simulation**: Pick from 3 validated preset buildings (or upload your own `config.json` / `requests.csv`), select an algorithm (`smart_dd`, `scan`, `fcfs`, or `esp32`), and watch 60 FPS kinematic elevator animation with animated sliding doors, destination badges, live load meters, and step-by-step event logs.
-- **Launch the 3-Way Algorithm Race**: Click **Run 3-Way Algorithm Race** to watch **FCFS vs. SCAN vs. Smart Destination Dispatch** race side-by-side on identical requests with a live KPI leaderboard.
-- **Generate Traffic Live**: Choose any traffic profile (`morning_up_peak`, `evening_down_peak`, `mixed`, `stress_test`), request count, duration, and deterministic seed.
-- **Export Contract CSVs**: Download exact `CONTRACT.md`-compliant `requests.csv` and Section-12 `output.csv` files directly from the sidebar.
+Open **http://127.0.0.1:8000** in your browser *(press `Ctrl+C` in the terminal to stop the server)*:
+- **Single Simulation**: Select from 3 validated preset buildings (or upload custom `config.json` / `requests.csv`), pick an algorithm (`smart_dd`, `scan`, `fcfs`, or `esp32`), and watch 60 FPS kinematic car animation with sliding doors, destination badges, live load meters, and step-by-step event logs.
+- **3-Way Algorithm Race**: Click **Run 3-Way Algorithm Race** to watch **FCFS vs. SCAN vs. Smart Destination Dispatch** race side-by-side on identical requests with a live KPI leaderboard.
+- **Live Traffic Generator**: Generate deterministic workloads across any traffic profile (`morning_up_peak`, `evening_down_peak`, `mixed`, `stress_test`) with configurable count, duration, and seed.
+- **Contract CSV Export**: Download exact `CONTRACT.md`-compliant `requests.csv` and Section-12 `output.csv` files directly from the UI.
 
 ### Option 2: Command-Line Interface (CLI)
 
@@ -67,23 +104,25 @@ Open **http://127.0.0.1:8000** in your browser to:
 ```bash
 python main.py generate --config contracts/examples/example.config.json --output output/requests.csv --count 100 --duration 600 --profile morning_up_peak
 ```
-Available `--profile` values: `morning_up_peak`, `evening_down_peak`, `mixed`, `stress_test` *(optional `--seed <int>` overrides `config.json`)*.
+Valid `--profile` values: `morning_up_peak`, `evening_down_peak`, `mixed`, `stress_test`. Optional `--seed <int>` overrides the seed from `config.json`.
 
 **Step 2 — Run the discrete-event simulator and export `output.csv`:**
 ```bash
 python main.py simulate --config contracts/examples/example.config.json --requests output/requests.csv --output output/output.csv --algorithm smart_dd
 ```
-Available `--algorithm` values: `smart_dd` *(default)*, `scan`, `fcfs`, `esp32`.
+Valid `--algorithm` values: `smart_dd` *(default)*, `scan`, `fcfs`, `esp32`.
 
-**Step 3 — Reproduce the full 180-simulation benchmark suite:**
+**Step 3 — Run the full 180-simulation empirical benchmark suite:**
 ```bash
 python main.py benchmark
 ```
-*(Optional flags: `--count 80 --duration 240 --seeds 1,7,42,100,2026 --markdown-out output/benchmarks.md`.)*
+Optional flags: `--count 80`, `--duration 240`, `--seeds 1,7,42,100,2026`, `--markdown-out output/benchmarks.md`.
+
+> **CLI Help Tip:** Run `python main.py --help` or `python main.py <command> --help` to inspect every flag and default value.
 
 ### Option 3: ESP32 Integration (Local Mock & Physical Hardware)
 
-You can test the full WiFi HTTP/JSON allocation protocol locally without physical hardware using two terminals:
+Make sure `output/requests.csv` has been generated first (**Option 2, Step 1**), and ensure **both terminals have `.venv` activated**.
 
 **Terminal 1 — Start the local ESP32 loopback HTTP server:**
 ```bash
@@ -95,11 +134,21 @@ python main.py esp32-mock --host 127.0.0.1 --port 8081
 python main.py simulate --config contracts/examples/example.config.json --requests output/requests.csv --output output/esp32_output.csv --algorithm esp32 --esp32-url http://127.0.0.1:8081
 ```
 
-**Using Physical ESP32 Hardware:** Flash `firmware/` to your ESP32 board and read its WiFi IP address from the Serial Monitor (see [firmware/README.md](firmware/README.md)), then pass `--esp32-url http://<ESP32_IP>` to the CLI command above—or select **ESP32 Remote Controller (WiFi HTTP)** in the Web GUI and enter `http://<ESP32_IP>`.
+- **Connect via Web GUI**: With Terminal 1 running, launch the Web GUI (`python main.py web`), select **ESP32 Remote Controller (WiFi HTTP)**, enter `http://127.0.0.1:8081`, and click **Run Simulation**.
+- **Connect to Physical ESP32 Hardware**: Flash `firmware/` onto your ESP32 board and read its WiFi IP from the Serial Monitor (see [firmware/README.md](firmware/README.md)), then pass `--esp32-url http://<ESP32_IP>` to the CLI command above or enter `http://<ESP32_IP>` in the Web GUI.
 
 ### Option 4: Automated Test Suite
+
+Run the full 84-test suite:
 ```bash
-pytest -v
+python -m pytest -v
+```
+
+Run targeted test layers:
+```bash
+python -m pytest tests/unit -v
+python -m pytest tests/integration -v
+python -m pytest tests/e2e -v
 ```
 
 ---
