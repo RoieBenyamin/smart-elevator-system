@@ -1,0 +1,70 @@
+# Testing Strategy (`docs/TESTING.md`)
+
+> This is the standalone Testing Strategy document required by Assignment 3 (Deliverable #9). It is updated incrementally on every Issue to maintain 100% traceability between requirements, source modules, and automated tests.
+
+---
+
+## 1. Testing Philosophy & Test Pyramid
+
+Our verification strategy follows a four-layer test pyramid executed via `pytest -v` (configured in [pyproject.toml](../pyproject.toml)):
+
+```mermaid
+flowchart TB
+    E2E["Layer 4: End-to-End & Runtime Tests (CLI, FastAPI Web GUI, ESP32 Loopback)"]
+    INT["Layer 3: Integration Tests (Simulator + Algorithms + CSV Round-Trip + Full-Car Retries)"]
+    CON["Layer 2: Strict Contract Tests (JSON Schema 2020-12 + All 8 Section-13 Semantic Rules)"]
+    UNIT["Layer 1: Unit Tests (Models, Constants, Kinematics Physics, Generator, Allocators)"]
+
+    E2E --> INT --> CON --> UNIT
+```
+
+### Pytest Markers
+Every test is tagged with one of four strict markers defined in `pyproject.toml`:
+- `@pytest.mark.unit` — Fast, isolated checks of constants, domain models, kinematics formulas, traffic distributions, and helper functions.
+- `@pytest.mark.contract` — Strict enforcement of `contracts/elevator-contract.schema.json` (`additionalProperties: false`) and all 8 Section-13 rules.
+- `@pytest.mark.integration` — Full discrete-event simulator runs with FCFS, SCAN, Smart DD, capacity overflows, zoned elevators, and `output.csv` round-trips.
+- `@pytest.mark.e2e` — CLI commands, FastAPI endpoints (`/api/simulate`, `/api/race`, `/api/export-csv`), and PC-to-ESP32 HTTP/JSON loopback tests.
+
+---
+
+## 2. How to Run Tests
+
+```bash
+# Run the full test suite with verbose output
+pytest -v
+
+# Run by marker
+pytest -v -m contract
+pytest -v -m unit
+pytest -v -m integration
+pytest -v -m e2e
+```
+
+---
+
+## 3. Master Verification & Traceability Matrix
+
+| Area | Target Issue | Test File(s) | Key Scenarios & Edge Cases Covered | Status |
+|---|---|---|---|---|
+| **Setup, Paths & Schema Sanity** | `#1` | `tests/unit/test_setup_and_schema.py` | Required directories exist; constants invariants; Draft 2020-12 validity; `example.config.json` valid; `additionalProperties: false` at all levels; invalid floor arrays; `Request`, `Response`, `ElevatorState`, `OutputCsvRow` schemas. | Implemented & Passing (7/7) |
+| **Design Docs Integrity** | `#2` | `tests/unit/test_docs_integrity.py` | Presence & required sections of `OPTIMIZATION_PROBLEM.md`, `HLD.md`, `LLD.md`, `TESTING.md`; valid Mermaid fenced blocks; zero broken relative Markdown links. | Implemented & Passing (4/4) |
+| **Domain Models & Section-13 Rules** | `#3` | `tests/unit/test_models.py`, `tests/unit/test_validator.py` | All 8 Section-13 rules (duplicate IDs, floor subset violations, invalid `initial_floor`, `max < min`, `min > mean`, `src == dst` / unservable pair, invalid `lobby_floor`, invalid `Response` elevator); boolean-as-int rejection; strict CSV validation. | Planned (Issue #3) |
+| **Deterministic Request Generator** | `#4` | `tests/unit/test_generator.py` | Same seed produces bit-identical `requests.csv`; all 4 traffic profiles; zoned/express buildings never emit unservable pairs; 1-floor building raises clear error; strict `(time_s, request_id)` ordering. | Planned (Issue #4) |
+| **Kinematics & Discrete-Event Simulator** | `#5` | `tests/unit/test_kinematics.py`, `tests/integration/test_simulator.py` | Trapezoidal vs. triangular exact times; boundary $d = d_{\text{crit}}$ continuity; braking distance; exact `PICKUP`/`DROPOFF` at door-open completion; alighting before boarding; full-car Section-9 retry (`_retry1`, max-retry guard); integer `ElevatorState.floor`; deterministic `output.csv` & KPIs. | Planned (Issue #5) |
+| **Baseline Algorithms (FCFS & SCAN)** | `#6` | `tests/unit/test_baselines.py`, `tests/integration/test_baselines_sim.py` | Strategy Pattern interface compliance; zoned floor subset respect; capacity awareness; zero unservable assignments across stress workloads. | Planned (Issue #6) |
+| **Smart Destination Dispatch** | `#7` | `tests/unit/test_smart_dd.py`, `tests/integration/test_smart_dd_vs_baselines.py` | Marginal-cost insertion accuracy; destination grouping verification; `ElevatorState` resync; `BuildingMetadata` idle positioning; statistically significant Total Journey Time reduction over FCFS & SCAN. | Planned (Issue #7) |
+| **Web GUI & Algorithm Race API** | `#8` | `tests/e2e/test_web_api.py` | FastAPI routes (`/`, `/api/presets`, `/api/validate-config`, `/api/generate-requests`, `/api/simulate`, `/api/race`, `/api/export-csv`); invalid config HTTP 422 handling; exact `output.csv` download format; live server smoke check. | Planned (Issue #8) |
+| **ESP32 Protocol & Loopback Bridge** | `#9` | `tests/unit/test_esp32_protocol.py`, `tests/e2e/test_esp32_loopback.py` | Strict zero-extra-key JSON payloads (`/init`, `/allocate`, `/state`, `/health`); timeout & unreachable-host error handling; full simulator run against local `ESP32MockServer` matching in-process `SmartDestinationDispatchAlgorithm`. | Planned (Issue #9) |
+| **Edge-Case & Stress Suite Audit** | `#10` | Full `tests/` suite | High-load stress tests, zero-door-time & `std=0` deterministic edge cases, multi-bank disjoint zones, overflow cascade bounds, 100% pass with zero warnings. | Planned (Issue #10) |
+
+---
+
+## 4. Contract Edge-Case Checklist (Verified Continuously)
+
+- [x] `additionalProperties: false` verified on all 10 `$defs` (`SimulationConfig`, `Building`, `BuildingMetadata`, `Elevator`, `Floors`, `ElevatorState`, `Request`, `Response`, `RequestsCsvRow`, `OutputCsvRow`).
+- [ ] All 8 Section-13 semantic rules covered by both positive and negative test cases (Issue #3).
+- [ ] Boolean values (`True`/`False`) explicitly rejected in integer fields (Issue #3).
+- [ ] `requests.csv` sorted ascending by `(time_s, request_id)` with exact UTF-8 header `request_id,time_s,src,dst` (Issue #4).
+- [ ] `output.csv` records `PICKUP` and `DROPOFF` at exact door-open completion time with exact header `request_id,time_s,src,dst,elevator_id,event,floor` (Issue #5).
+- [ ] `ElevatorState.floor` is strictly `int` at every simulation timestamp (Issue #5).
+- [ ] Full-elevator Section-9 retries generate deterministic unique IDs (`<base_id>_retry<k>`) bounded by `MAX_OVERFLOW_RETRIES` (Issue #5).

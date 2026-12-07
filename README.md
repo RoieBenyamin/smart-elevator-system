@@ -28,10 +28,10 @@ smart-elevator-system/
 │   └── examples/
 │       └── example.config.json          # Verified Ariel Tower reference configuration
 ├── docs/                                # Formal design, testing & benchmark documentation
-│   ├── OPTIMIZATION_PROBLEM.md          # Mathematical problem formulation (Issue #2)
-│   ├── HLD.md                           # High-Level Design & Mermaid diagrams (Issue #2)
-│   ├── LLD.md                           # Low-Level Design & class diagrams (Issue #2)
-│   ├── TESTING.md                       # Dedicated Testing Strategy & matrices (Issue #10)
+│   ├── OPTIMIZATION_PROBLEM.md          # Mathematical problem formulation
+│   ├── HLD.md                           # High-Level Design & Mermaid diagrams
+│   ├── LLD.md                           # Low-Level Design & class diagrams
+│   ├── TESTING.md                       # Dedicated Testing Strategy & test matrices
 │   └── RESULTS.md                       # Empirical benchmarks & conclusions (Issue #11)
 ├── firmware/                            # ESP32 C++ PlatformIO firmware (Issue #9)
 │   ├── include/
@@ -95,12 +95,22 @@ This repository follows a clean trunk/develop branching model with **Conventiona
 
 ---
 
+## Documentation Index
+
+- [contracts/CONTRACT.md](contracts/CONTRACT.md) — Shared class JSON & CSV contract specification
+- [docs/OPTIMIZATION_PROBLEM.md](docs/OPTIMIZATION_PROBLEM.md) — Formal online Destination Dispatch optimization problem & kinematic dynamics
+- [docs/HLD.md](docs/HLD.md) — High-Level Design (Simulator, Web GUI, and ESP32 WiFi architecture)
+- [docs/LLD.md](docs/LLD.md) — Low-Level Design (Class diagrams, state machine, public APIs & invariants)
+- [docs/TESTING.md](docs/TESTING.md) — Standalone Testing Strategy & traceability matrix
+
+---
+
 ## Roadmap & Milestones
 
 | Issue | Owner | Scope | Status |
 |---|---|---|---|
-| `#1` | Ilay | Repo structure, Git workflow, `CONTRACT.md`, JSON Schema & constants | In Progress |
-| `#2` | Roie | `OPTIMIZATION_PROBLEM.md`, `HLD.md` & `LLD.md` | Planned |
+| `#1` | Ilay | Repo structure, Git workflow, `CONTRACT.md`, JSON Schema & constants | Done |
+| `#2` | Roie | `OPTIMIZATION_PROBLEM.md`, `HLD.md`, `LLD.md` & initial `TESTING.md` | Done |
 | `#3` | Ilay | Domain models & strict Contract Validator (Schema + Section 13) | Planned |
 | `#4` | Roie | Deterministic `requests.csv` generator & traffic profiles | Planned |
 | `#5` | Ilay | Kinematics physics engine & discrete-event simulator | Planned |
@@ -108,5 +118,5 @@ This repository follows a clean trunk/develop branching model with **Conventiona
 | `#7` | Roie | Smart Destination Dispatch (Marginal Cost Insertion) | Planned |
 | `#8` | Ilay | 60 FPS Web GUI + synchronized Algorithm Race mode | Planned |
 | `#9` | Roie | ESP32 C++ firmware & WiFi HTTP/JSON bridge + mock server | Planned |
-| `#10` | Ilay | Dedicated `docs/TESTING.md` & full pytest suite | Planned |
+| `#10` | Ilay | Finalize `docs/TESTING.md` & full pytest suite | Planned |
 | `#11` | Roie | Benchmarks, `docs/RESULTS.md` & final polish | Planned |
