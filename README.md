@@ -158,5 +158,5 @@ This repository follows a clean trunk/develop branching model with **Conventiona
 | `#7` | Roie | Smart Destination Dispatch (Marginal Cost Insertion) | Done |
 | `#8` | Ilay | 60 FPS Web GUI + synchronized Algorithm Race mode | Done |
 | `#9` | Roie | ESP32 C++ firmware & WiFi HTTP/JSON bridge + mock server | Done |
-| `#10` | Ilay | Finalize `docs/TESTING.md` & full pytest suite | Planned |
+| `#10` | Ilay | Finalize `docs/TESTING.md` & full pytest suite | Done |
 | `#11` | Roie | Benchmarks, `docs/RESULTS.md` & final polish | Planned |
