@@ -68,10 +68,12 @@ static void handleInit() {
     }
   }
 
-  ElevatorSpec specs[MAX_ELEVATORS];
+  // Stored in static DRAM (not loopTask stack) to prevent ESP32 stack overflow
+  static ElevatorSpec specs[MAX_ELEVATORS];
   int count = 0;
   for (JsonObject elev_obj : elev_arr) {
     ElevatorSpec& spec = specs[count++];
+    spec = ElevatorSpec{};
     const char* id_str = elev_obj["id"].as<const char*>();
     if (id_str != nullptr) {
       std::strncpy(spec.id, id_str, MAX_ID_LENGTH - 1);
@@ -211,13 +213,15 @@ static void handleState() {
  */
 static void runSerialSelfTest() {
   Serial.println("[SELF-TEST] Running onboard SmartDestinationDispatch test...");
-  ElevatorSpec specs[2];
+  static ElevatorSpec specs[2];
+  specs[0] = ElevatorSpec{};
   std::strncpy(specs[0].id, "E1", MAX_ID_LENGTH - 1);
   specs[0].is_range = true;
   specs[0].min_floor = -2;
   specs[0].max_floor = 20;
   specs[0].initial_floor = 0;
 
+  specs[1] = ElevatorSpec{};
   std::strncpy(specs[1].id, "E2", MAX_ID_LENGTH - 1);
   specs[1].is_range = true;
   specs[1].min_floor = 10;
@@ -229,7 +233,7 @@ static void runSerialSelfTest() {
   meta.lobby_floor = 0;
   meta.is_office = true;
 
-  SmartDestinationDispatchAllocator test_alloc;
+  static SmartDestinationDispatchAllocator test_alloc;
   test_alloc.initialize(specs, 2, meta);
 
   RequestMsg req{};

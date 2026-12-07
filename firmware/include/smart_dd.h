@@ -41,6 +41,12 @@ class SmartDestinationDispatchAllocator {
   ShadowElevator shadows_[MAX_ELEVATORS];
   BuildingMetaSpec metadata_;
 
+  // Reusable scratch buffers in DRAM (avoids stack overflow on ESP32 loopTask)
+  ShadowPassenger combined_buf_[MAX_ACTIVE_PASSENGERS + 1];
+  RolloutResult baseline_buf_;
+  RolloutResult candidate_buf_;
+  RolloutResult best_rollout_buf_;
+
   void computeExclusiveFloorCounts();
 
   static void chooseNextLookStop(
@@ -51,11 +57,12 @@ class SmartDestinationDispatchAllocator {
       int& out_next_stop,
       int& out_next_dir);
 
-  static RolloutResult simulateRollout(
+  static void simulateRollout(
       const ShadowElevator& shadow,
       const ShadowPassenger* passengers,
       int passenger_count,
-      float request_time_s);
+      float request_time_s,
+      RolloutResult& out);
 
   float computeSynergyAndMetadataAdjustment(
       const ShadowElevator& shadow,

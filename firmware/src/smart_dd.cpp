@@ -200,12 +200,14 @@ void SmartDestinationDispatchAllocator::chooseNextLookStop(
   }
 }
 
-RolloutResult SmartDestinationDispatchAllocator::simulateRollout(
+void SmartDestinationDispatchAllocator::simulateRollout(
     const ShadowElevator& shadow,
     const ShadowPassenger* passengers,
     int passenger_count,
-    float request_time_s) {
-  RolloutResult out{};
+    float request_time_s,
+    RolloutResult& out) {
+  out.overflow_count = 0;
+  out.visited_count = 0;
   for (int i = 0; i < MAX_ACTIVE_PASSENGERS + 1; ++i) {
     out.dropoff_times[i] = 0.0f;
     out.dropoff_recorded[i] = false;
@@ -375,8 +377,6 @@ RolloutResult SmartDestinationDispatchAllocator::simulateRollout(
       break;
     }
   }
-
-  return out;
 }
 
 float SmartDestinationDispatchAllocator::computeSynergyAndMetadataAdjustment(
@@ -443,7 +443,8 @@ ResponseMsg SmartDestinationDispatchAllocator::allocate(const RequestMsg& reques
 
   int best_idx = eligible_indices[0];
   float best_cost = INFINITE_COST;
-  RolloutResult best_rollout{};
+  best_rollout_buf_.visited_count = 0;
+  best_rollout_buf_.overflow_count = 0;
 
   ShadowPassenger new_pax{};
   std::strncpy(new_pax.request_id, request.request_id, MAX_ID_LENGTH - 1);
@@ -457,42 +458,47 @@ ResponseMsg SmartDestinationDispatchAllocator::allocate(const RequestMsg& reques
     int idx = eligible_indices[e];
     const ShadowElevator& shadow = shadows_[idx];
 
-    RolloutResult baseline = simulateRollout(
+    simulateRollout(
         shadow,
         shadow.active_passengers,
         shadow.active_passenger_count,
-        request.time_s);
+        request.time_s,
+        baseline_buf_);
 
-    ShadowPassenger combined[MAX_ACTIVE_PASSENGERS + 1];
     int count = shadow.active_passenger_count;
     if (count > MAX_ACTIVE_PASSENGERS) {
       count = MAX_ACTIVE_PASSENGERS;
     }
     for (int p = 0; p < count; ++p) {
-      combined[p] = shadow.active_passengers[p];
+      combined_buf_[p] = shadow.active_passengers[p];
     }
-    combined[count] = new_pax;
+    combined_buf_[count] = new_pax;
 
-    RolloutResult candidate =
-        simulateRollout(shadow, combined, count + 1, request.time_s);
+    simulateRollout(
+        shadow,
+        combined_buf_,
+        count + 1,
+        request.time_s,
+        candidate_buf_);
 
     float new_journey = CAPACITY_OVERFLOW_PENALTY_S;
-    if (candidate.dropoff_recorded[count]) {
-      new_journey = candidate.dropoff_times[count] - request.time_s;
+    if (candidate_buf_.dropoff_recorded[count]) {
+      new_journey = candidate_buf_.dropoff_times[count] - request.time_s;
       if (new_journey < 0.0f) new_journey = 0.0f;
     }
 
     float existing_delay = 0.0f;
     for (int p = 0; p < count; ++p) {
-      if (baseline.dropoff_recorded[p] && candidate.dropoff_recorded[p] &&
-          candidate.dropoff_times[p] > baseline.dropoff_times[p]) {
+      if (baseline_buf_.dropoff_recorded[p] &&
+          candidate_buf_.dropoff_recorded[p] &&
+          candidate_buf_.dropoff_times[p] > baseline_buf_.dropoff_times[p]) {
         existing_delay +=
-            candidate.dropoff_times[p] - baseline.dropoff_times[p];
+            candidate_buf_.dropoff_times[p] - baseline_buf_.dropoff_times[p];
       }
     }
 
     float overflow_penalty =
-        static_cast<float>(candidate.overflow_count) *
+        static_cast<float>(candidate_buf_.overflow_count) *
         CAPACITY_OVERFLOW_PENALTY_S;
     float adjustment =
         computeSynergyAndMetadataAdjustment(shadow, request, eligible_count);
@@ -508,7 +514,7 @@ ResponseMsg SmartDestinationDispatchAllocator::allocate(const RequestMsg& reques
     if (better) {
       best_cost = total_cost;
       best_idx = idx;
-      best_rollout = candidate;
+      best_rollout_buf_ = candidate_buf_;
     }
   }
 
@@ -517,9 +523,9 @@ ResponseMsg SmartDestinationDispatchAllocator::allocate(const RequestMsg& reques
     chosen.active_passengers[chosen.active_passenger_count++] = new_pax;
   }
 
-  chosen.stop_queue_count = best_rollout.visited_count;
-  for (int k = 0; k < best_rollout.visited_count; ++k) {
-    chosen.stop_queue[k] = best_rollout.visited_stops[k];
+  chosen.stop_queue_count = best_rollout_buf_.visited_count;
+  for (int k = 0; k < best_rollout_buf_.visited_count; ++k) {
+    chosen.stop_queue[k] = best_rollout_buf_.visited_stops[k];
   }
   if (chosen.stop_queue_count > 0) {
     if (chosen.stop_queue[0] > chosen.current_floor) {
