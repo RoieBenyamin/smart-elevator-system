@@ -10,7 +10,7 @@ The system integrates a strict class-shared JSON/CSV contract (`CONTRACT.md`), d
 
 | # | Official Assignment Requirement (`I2SE_Exe3.docx`) | Delivered Artifact(s) |
 |---|---|---|
-| 1 | Clean, well-structured Git repository | Full modular repo, Conventional Commits, `git ilay` / `git roie` attribution, milestone tags `v0.1.0`–`v1.0.0-final` |
+| 1 | Clean, well-structured Git repository | Full modular repository, Conventional Commits, feature branching, and milestone release tags `v0.1.0`–`v1.0.0-final` |
 | 2 | Formal definition of the online optimization problem | [docs/OPTIMIZATION_PROBLEM.md](docs/OPTIMIZATION_PROBLEM.md) |
 | 3 | High-Level Design (Simulator + Web GUI + ESP32) | [docs/HLD.md](docs/HLD.md) (with 3 Mermaid architecture & sequence diagrams) |
 | 4 | Low-Level Design (classes, methods, parameters, diagrams) | [docs/LLD.md](docs/LLD.md) (with 3 Mermaid class diagrams & car state machine) |
@@ -40,55 +40,64 @@ See [docs/RESULTS.md](docs/RESULTS.md) for the complete 12-scenario breakdown, W
 
 ---
 
-## Quick Start & CLI Reference
+## How to Run
 
-### 1. Install Dependencies
+Every command below is a single line and copy-paste ready across **Windows** (Git Bash, PowerShell, CMD) and **Linux/macOS**.
+
+### Prerequisites & Installation
+- **Python 3.11+**
+
 ```bash
-# Python 3.11+ required
 pip install -r requirements.txt
 ```
 
-### 2. Launch the Interactive 60 FPS Web GUI & Algorithm Race
+### Option 1: Interactive 60 FPS Web GUI (Recommended)
 ```bash
 python main.py web --host 127.0.0.1 --port 8000
-# Open http://127.0.0.1:8000 in your browser
 ```
-- Upload custom `config.json` / `requests.csv` or pick from 3 built-in validated buildings.
-- Generate deterministic traffic live across all 4 profiles (`morning_up_peak`, `evening_down_peak`, `mixed`, `stress_test`).
-- Watch **Single Simulation** with kinematic car easing, animated sliding doors, passenger destination badges, live KPIs, and step-by-step event log — or click **Run 3-Way Algorithm Race** to watch **FCFS vs. SCAN vs. Smart DD** race side-by-side!
-- Download exact `CONTRACT.md` Section-12 `output.csv`.
+Open **http://127.0.0.1:8000** in your browser to:
+- **Run a Single Simulation**: Pick from 3 validated preset buildings (or upload your own `config.json` / `requests.csv`), select an algorithm (`smart_dd`, `scan`, `fcfs`, or `esp32`), and watch 60 FPS kinematic elevator animation with animated sliding doors, destination badges, live load meters, and step-by-step event logs.
+- **Launch the 3-Way Algorithm Race**: Click **Run 3-Way Algorithm Race** to watch **FCFS vs. SCAN vs. Smart Destination Dispatch** race side-by-side on identical requests with a live KPI leaderboard.
+- **Generate Traffic Live**: Choose any traffic profile (`morning_up_peak`, `evening_down_peak`, `mixed`, `stress_test`), request count, duration, and deterministic seed.
+- **Export Contract CSVs**: Download exact `CONTRACT.md`-compliant `requests.csv` and Section-12 `output.csv` files directly from the sidebar.
 
-### 3. Command-Line Interface (`main.py`)
+### Option 2: Command-Line Interface (CLI)
+
+**Step 1 — Generate a deterministic `requests.csv`:**
 ```bash
-# Generate deterministic requests.csv
-python main.py generate \
-  --config contracts/examples/example.config.json \
-  --output output/requests.csv \
-  --count 100 --duration 600 --profile morning_up_peak
+python main.py generate --config contracts/examples/example.config.json --output output/requests.csv --count 100 --duration 600 --profile morning_up_peak
+```
+Available `--profile` values: `morning_up_peak`, `evening_down_peak`, `mixed`, `stress_test` *(optional `--seed <int>` overrides `config.json`)*.
 
-# Simulate with Smart Destination Dispatch (or --algorithm fcfs | scan)
-python main.py simulate \
-  --config contracts/examples/example.config.json \
-  --requests output/requests.csv \
-  --output output/output.csv \
-  --algorithm smart_dd
+**Step 2 — Run the discrete-event simulator and export `output.csv`:**
+```bash
+python main.py simulate --config contracts/examples/example.config.json --requests output/requests.csv --output output/output.csv --algorithm smart_dd
+```
+Available `--algorithm` values: `smart_dd` *(default)*, `scan`, `fcfs`, `esp32`.
 
-# Run the complete 180-simulation empirical benchmark suite
+**Step 3 — Reproduce the full 180-simulation benchmark suite:**
+```bash
 python main.py benchmark
+```
+*(Optional flags: `--count 80 --duration 240 --seeds 1,7,42,100,2026 --markdown-out output/benchmarks.md`.)*
 
-# Run local ESP32 Mock/Loopback HTTP server (for PC-only hardware protocol testing)
+### Option 3: ESP32 Integration (Local Mock & Physical Hardware)
+
+You can test the full WiFi HTTP/JSON allocation protocol locally without physical hardware using two terminals:
+
+**Terminal 1 — Start the local ESP32 loopback HTTP server:**
+```bash
 python main.py esp32-mock --host 127.0.0.1 --port 8081
-
-# Run simulator delegating real-time allocation over WiFi HTTP to ESP32 (or local mock)
-python main.py simulate \
-  --config contracts/examples/example.config.json \
-  --requests output/requests.csv \
-  --output output/esp32_output.csv \
-  --algorithm esp32 \
-  --esp32-url http://127.0.0.1:8081
 ```
 
-### 4. Run Automated Tests
+**Terminal 2 — Run the simulator delegating real-time allocations to the mock ESP32:**
+```bash
+python main.py simulate --config contracts/examples/example.config.json --requests output/requests.csv --output output/esp32_output.csv --algorithm esp32 --esp32-url http://127.0.0.1:8081
+```
+
+**Using Physical ESP32 Hardware:** Flash `firmware/` to your ESP32 board and read its WiFi IP address from the Serial Monitor (see [firmware/README.md](firmware/README.md)), then pass `--esp32-url http://<ESP32_IP>` to the CLI command above—or select **ESP32 Remote Controller (WiFi HTTP)** in the Web GUI and enter `http://<ESP32_IP>`.
+
+### Option 4: Automated Test Suite
 ```bash
 pytest -v
 ```
@@ -144,21 +153,3 @@ smart-elevator-system/
 - [docs/TESTING.md](docs/TESTING.md) — Standalone Testing Strategy & traceability matrix
 - [docs/RESULTS.md](docs/RESULTS.md) — Multi-seed empirical benchmarks & conclusions
 - [firmware/README.md](firmware/README.md) — ESP32 firmware build, flashing & WiFi/BLE connection guide
-
----
-
-## Completed Milestones & Team Ownership
-
-| Issue | Owner | Scope | Status |
-|---|---|---|---|
-| `#1` | Ilay | Repo structure, Git workflow, `CONTRACT.md`, JSON Schema & constants | Done |
-| `#2` | Roie | `OPTIMIZATION_PROBLEM.md`, `HLD.md`, `LLD.md` & initial `TESTING.md` | Done |
-| `#3` | Ilay | Domain models & strict Contract Validator (Schema + Section 13) | Done |
-| `#4` | Roie | Deterministic `requests.csv` generator & traffic profiles | Done |
-| `#5` | Ilay | Kinematics physics engine & discrete-event simulator | Done |
-| `#6` | Roie | Strategy Pattern (`AllocationAlgorithm`) + FCFS & SCAN baselines | Done |
-| `#7` | Roie | Smart Destination Dispatch (Marginal Cost Insertion) | Done |
-| `#8` | Ilay | 60 FPS Web GUI + synchronized Algorithm Race mode | Done |
-| `#9` | Roie | ESP32 C++ firmware & WiFi HTTP/JSON bridge + mock server | Done |
-| `#10` | Ilay | Finalize standalone `docs/TESTING.md` & full pytest suite | Done |
-| `#11` | Roie | Benchmarks, `docs/RESULTS.md` & final README polish (`v1.0.0-final`) | Done |
