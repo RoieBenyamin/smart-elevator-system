@@ -85,6 +85,14 @@ python main.py generate \
   --profile morning_up_peak
 ```
 
+### Run the Discrete-Event Simulator (`output.csv`)
+```bash
+python main.py simulate \
+  --config contracts/examples/example.config.json \
+  --requests output/requests.csv \
+  --output output/output.csv
+```
+
 ### Run Tests
 ```bash
 pytest -v
@@ -123,7 +131,7 @@ This repository follows a clean trunk/develop branching model with **Conventiona
 | `#2` | Roie | `OPTIMIZATION_PROBLEM.md`, `HLD.md`, `LLD.md` & initial `TESTING.md` | Done |
 | `#3` | Ilay | Domain models & strict Contract Validator (Schema + Section 13) | Done |
 | `#4` | Roie | Deterministic `requests.csv` generator & traffic profiles | Done |
-| `#5` | Ilay | Kinematics physics engine & discrete-event simulator | Planned |
+| `#5` | Ilay | Kinematics physics engine & discrete-event simulator | Done |
 | `#6` | Roie | Strategy Pattern (`AllocationAlgorithm`) + FCFS & SCAN baselines | Planned |
 | `#7` | Roie | Smart Destination Dispatch (Marginal Cost Insertion) | Planned |
 | `#8` | Ilay | 60 FPS Web GUI + synchronized Algorithm Race mode | Planned |

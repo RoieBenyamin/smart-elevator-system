@@ -137,6 +137,10 @@ ZERO_VELOCITY_FLOORS_PER_S: Final[float] = 0.0
 KINEMATICS_TRIANGULAR_FACTOR: Final[float] = 2.0
 BRAKING_DISTANCE_FACTOR: Final[float] = 2.0
 HALF_FACTOR: Final[float] = 0.5
+SQUARE_EXPONENT: Final[int] = 2
+SINGLE_PERSON_STEP: Final[int] = 1
+P95_PERCENTILE_FRACTION: Final[float] = 0.95
+ALGO_SIMPLE_ROUND_ROBIN: Final[str] = "round_robin"
 
 DIRECTION_UP: Final[int] = 1
 DIRECTION_DOWN: Final[int] = -1
