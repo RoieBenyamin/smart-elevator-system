@@ -425,7 +425,7 @@ class ContractValidator:
         if data["src"] == data["dst"]:
             raise SemanticRuleError(
                 message=f"OutputRow src ({data['src']}) and dst ({data['dst']}) must differ.",
-                rule_number=RULE_REQUEST_VALID_SERVABLE_TRIP,
+                rule_number=RULE_REQUEST_VALID_AND_SERVABLE,
                 field_path="$.dst",
             )
         expected_floor = (

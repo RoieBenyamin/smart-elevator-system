@@ -18,7 +18,7 @@ from src.constants import (
     ESP32_MAX_HTTP_RETRIES,
     ESP32_RETRY_BACKOFF_S,
     HTTP_STATUS_OK,
-    SINGLE_PERSON_STEP,
+    INITIAL_RETRY_ATTEMPT,
     ZERO_INT,
 )
 from src.esp32.protocol import ESP32Protocol
@@ -167,9 +167,10 @@ class ESP32RemoteAlgorithm(AllocationAlgorithm):
             dict[str, Any]: Parsed JSON response object from the ESP32.
         """
         last_error: Optional[Exception] = None
-        initial_attempt = 1
         total_attempts = (
-            self._max_retries + initial_attempt if retryable else initial_attempt
+            self._max_retries + INITIAL_RETRY_ATTEMPT
+            if retryable
+            else INITIAL_RETRY_ATTEMPT
         )
 
         for attempt in range(total_attempts):
@@ -192,7 +193,7 @@ class ESP32RemoteAlgorithm(AllocationAlgorithm):
                 return parsed
             except (httpx.TimeoutException, httpx.TransportError) as exc:
                 last_error = exc
-                if attempt + initial_attempt < total_attempts:
+                if attempt + INITIAL_RETRY_ATTEMPT < total_attempts:
                     time.sleep(ESP32_RETRY_BACKOFF_S)
                     continue
             except ValueError as exc:

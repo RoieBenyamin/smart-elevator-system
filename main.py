@@ -82,12 +82,17 @@ def _handle_simulate(args: argparse.Namespace) -> int:
         args.algorithm,
         esp32_url=getattr(args, "esp32_url", None),
     )
-    engine = SimulationEngine(
-        config=config,
-        allocator=allocator,
-        validator=validator,
-    )
-    result = engine.run(requests)
+    try:
+        engine = SimulationEngine(
+            config=config,
+            allocator=allocator,
+            validator=validator,
+        )
+        result = engine.run(requests)
+    finally:
+        close_fn = getattr(allocator, "close", None)
+        if callable(close_fn):
+            close_fn()
 
     output_path = Path(args.output)
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -353,7 +358,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     args = parser.parse_args(argv)
     try:
         return int(args.handler(args))
-    except (ContractValidationError, ValueError) as exc:
+    except (ContractValidationError, ValueError, RuntimeError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return CLI_EXIT_ERROR
 

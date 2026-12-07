@@ -131,6 +131,14 @@ static void handleInit() {
       return;
     }
 
+    if (elev_obj["initial_floor"].isNull() ||
+        !elev_obj["boarding_time_s"].is<JsonObject>()) {
+      JsonDocument err;
+      err["error"] = "Missing initial_floor or boarding_time_s";
+      sendJsonResponse(422, err);
+      return;
+    }
+
     spec.initial_floor = elev_obj["initial_floor"].as<int>();
     spec.max_weight_kg = elev_obj["max_weight_kg"].as<float>();
     spec.max_persons = elev_obj["max_persons"].as<int>();
@@ -144,12 +152,17 @@ static void handleInit() {
     spec.boarding.min_s = elev_obj["boarding_time_s"]["min"].as<float>();
 
     if (!spec.servesFloor(spec.initial_floor) ||
-        !(spec.max_weight_kg > 0.0f) || spec.max_persons < 1 ||
-        spec.door_open_s < 0.0f || spec.door_close_s < 0.0f ||
+        !std::isfinite(spec.max_weight_kg) || !(spec.max_weight_kg > 0.0f) ||
+        spec.max_persons < 1 ||
+        !std::isfinite(spec.door_open_s) || spec.door_open_s < 0.0f ||
+        !std::isfinite(spec.door_close_s) || spec.door_close_s < 0.0f ||
+        !std::isfinite(spec.max_speed_floors_per_s) ||
         !(spec.max_speed_floors_per_s > 0.0f) ||
+        !std::isfinite(spec.acceleration_floors_per_s2) ||
         !(spec.acceleration_floors_per_s2 > 0.0f) ||
-        !(spec.boarding.mean_s > 0.0f) || spec.boarding.std_s < 0.0f ||
-        spec.boarding.min_s < 0.0f ||
+        !std::isfinite(spec.boarding.mean_s) || !(spec.boarding.mean_s > 0.0f) ||
+        !std::isfinite(spec.boarding.std_s) || spec.boarding.std_s < 0.0f ||
+        !std::isfinite(spec.boarding.min_s) || spec.boarding.min_s < 0.0f ||
         spec.boarding.min_s > spec.boarding.mean_s) {
       JsonDocument err;
       err["error"] = "Invalid elevator kinematics, capacity, or initial_floor";
@@ -202,7 +215,7 @@ static void handleAllocate() {
   req.src = doc["src"].as<int>();
   req.dst = doc["dst"].as<int>();
 
-  if (req.time_s < 0.0f || req.src == req.dst) {
+  if (!std::isfinite(req.time_s) || req.time_s < 0.0f || req.src == req.dst) {
     JsonDocument err;
     err["error"] = "Invalid Request: time_s must be >= 0 and src != dst";
     sendJsonResponse(422, err);
@@ -252,7 +265,7 @@ static void handleState() {
   std::strncpy(msg.elevator_id, eid, MAX_ID_LENGTH - 1);
   msg.time_s = doc["time_s"].as<float>();
   msg.floor = doc["floor"].as<int>();
-  if (msg.time_s < 0.0f) {
+  if (!std::isfinite(msg.time_s) || msg.time_s < 0.0f) {
     JsonDocument err;
     err["error"] = "ElevatorState time_s must be >= 0";
     sendJsonResponse(422, err);

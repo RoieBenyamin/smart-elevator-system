@@ -23,6 +23,7 @@ from src.constants import (
     ESP32_MOCK_START_POLL_S,
     HTTP_STATUS_BAD_REQUEST,
     HTTP_STATUS_UNPROCESSABLE,
+    ZERO_INT,
 )
 from src.models import SimulationConfig
 from src.validation import ContractValidationError, ContractValidator
@@ -90,7 +91,7 @@ def create_esp32_mock_app() -> FastAPI:
                 "elevators": (
                     len(holder.config.building.elevators)
                     if holder.config is not None
-                    else 0
+                    else ZERO_INT
                 ),
             }
 

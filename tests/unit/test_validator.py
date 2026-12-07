@@ -517,3 +517,19 @@ def test_requests_and_output_csv_validation(
     # Missing config file rejected
     with pytest.raises(ContractValidationError):
         validator.validate_config_file(tmp_path / "does_not_exist.json")
+
+    # OutputRow with src == dst rejected with Section-13 Rule #6 SemanticRuleError
+    with pytest.raises(SemanticRuleError) as exc_info:
+        validator.validate_output_row(
+            {
+                "request_id": "R1",
+                "time_s": 1.0,
+                "src": LOBBY_FLOOR,
+                "dst": LOBBY_FLOOR,
+                "elevator_id": "E1",
+                "event": "ASSIGN",
+                "floor": LOBBY_FLOOR,
+            },
+            config=ariel_config,
+        )
+    assert exc_info.value.rule_number == RULE_REQUEST_VALID_AND_SERVABLE

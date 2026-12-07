@@ -22,7 +22,9 @@ from src.constants import (
     HTTP_STATUS_UNPROCESSABLE,
     OUTPUT_CSV_HEADERS,
     REQUESTS_CSV_HEADERS,
+    WEB_MAX_UPLOAD_FILE_BYTES,
     WEB_STATIC_DIR,
+    WEB_UPLOAD_OVERFLOW_BYTE,
     ZERO_FLOAT,
 )
 from src.generator import RequestGenerator, TrafficProfile
@@ -206,9 +208,10 @@ def create_app() -> FastAPI:
         Output:
             dict[str, Any]: Validated config dictionary and summary metadata.
         """
-        max_upload_bytes = 5 * 1024 * 1024
-        raw_bytes = await file.read(max_upload_bytes + 1)
-        if len(raw_bytes) > max_upload_bytes:
+        raw_bytes = await file.read(
+            WEB_MAX_UPLOAD_FILE_BYTES + WEB_UPLOAD_OVERFLOW_BYTE
+        )
+        if len(raw_bytes) > WEB_MAX_UPLOAD_FILE_BYTES:
             raise HTTPException(
                 status_code=HTTP_STATUS_BAD_REQUEST,
                 detail="Uploaded config.json exceeds 5 MB size limit.",
@@ -250,12 +253,13 @@ def create_app() -> FastAPI:
         Output:
             dict[str, Any]: Validated request list and CSV text.
         """
-        max_upload_bytes = 5 * 1024 * 1024
-        raw_bytes = await file.read(max_upload_bytes + 1)
-        if len(raw_bytes) > max_upload_bytes:
+        raw_bytes = await file.read(
+            WEB_MAX_UPLOAD_FILE_BYTES + WEB_UPLOAD_OVERFLOW_BYTE
+        )
+        if len(raw_bytes) > WEB_MAX_UPLOAD_FILE_BYTES:
             raise HTTPException(
                 status_code=HTTP_STATUS_BAD_REQUEST,
-                detail="Uploaded config.json exceeds 5 MB size limit.",
+                detail="Uploaded requests.csv exceeds 5 MB size limit.",
             )
         try:
             config = validator.validate_config_dict(json.loads(config_json))
