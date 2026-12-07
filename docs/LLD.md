@@ -19,7 +19,7 @@ classDiagram
         +contains(floor: int) bool
         +is_subset_of(other: FloorSet) bool
         +sorted_floors() tuple~int, ...~
-        +to_contract_dict_or_list() dict | list
+        +to_contract_raw() dict | list
     }
 
     class BoardingTimeConfig {
@@ -117,8 +117,9 @@ classDiagram
         +validate_request(data: dict, config: SimulationConfig) Request
         +validate_response(data: dict, request: Request, config: SimulationConfig) Response
         +validate_elevator_state(data: dict, config: SimulationConfig) ElevatorState
-        +validate_output_row(data: dict) OutputRow
+        +validate_output_row(data: dict, config: Optional~SimulationConfig~) OutputRow
         +validate_requests_csv(path: Path, config: SimulationConfig) list~Request~
+        +validate_output_csv(path: Path, config: Optional~SimulationConfig~) list~OutputRow~
     }
 
     SimulationConfig *-- BuildingConfig

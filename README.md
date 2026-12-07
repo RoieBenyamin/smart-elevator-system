@@ -111,7 +111,7 @@ This repository follows a clean trunk/develop branching model with **Conventiona
 |---|---|---|---|
 | `#1` | Ilay | Repo structure, Git workflow, `CONTRACT.md`, JSON Schema & constants | Done |
 | `#2` | Roie | `OPTIMIZATION_PROBLEM.md`, `HLD.md`, `LLD.md` & initial `TESTING.md` | Done |
-| `#3` | Ilay | Domain models & strict Contract Validator (Schema + Section 13) | Planned |
+| `#3` | Ilay | Domain models & strict Contract Validator (Schema + Section 13) | Done |
 | `#4` | Roie | Deterministic `requests.csv` generator & traffic profiles | Planned |
 | `#5` | Ilay | Kinematics physics engine & discrete-event simulator | Planned |
 | `#6` | Roie | Strategy Pattern (`AllocationAlgorithm`) + FCFS & SCAN baselines | Planned |

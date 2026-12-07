@@ -87,6 +87,19 @@ MIN_BUILDING_ELEVATORS: Final[int] = 1
 MIN_ELEVATOR_PERSONS: Final[int] = 1
 MIN_OCCUPANTS: Final[int] = 0
 MIN_DISTINCT_FLOORS_FOR_TRIP: Final[int] = 2
+RANGE_INCLUSIVE_OFFSET: Final[int] = 1
+ZERO_INT: Final[int] = 0
+ZERO_FLOAT: Final[float] = 0.0
+
+# Contract Section 13 Semantic Rule Numbers
+RULE_UNIQUE_ELEVATOR_IDS: Final[int] = 1
+RULE_ELEVATOR_FLOORS_SUBSET: Final[int] = 2
+RULE_INITIAL_FLOOR_IN_ELEVATOR: Final[int] = 3
+RULE_FLOOR_RANGE_ORDER: Final[int] = 4
+RULE_BOARDING_MIN_LE_MEAN: Final[int] = 5
+RULE_REQUEST_VALID_AND_SERVABLE: Final[int] = 6
+RULE_LOBBY_FLOOR_IN_BUILDING: Final[int] = 7
+RULE_RESPONSE_ELIGIBLE_ELEVATOR: Final[int] = 8
 
 # ==============================================================================
 # CSV Format Specification (CONTRACT.md Sections 11 & 12)
