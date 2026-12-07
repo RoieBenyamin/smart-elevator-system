@@ -248,7 +248,9 @@ class DashboardApp {
     this.raceResult = null;
     this.raceTimelines = {};
     this._lastRaceKpiText = {};
-    this.elBtnExportCsv.disabled = true;
+    if (this.elBtnDownloadOut) {
+      this.elBtnDownloadOut.disabled = true;
+    }
   }
 
   _applyConfig(config) {
@@ -567,7 +569,7 @@ class DashboardApp {
       const pct = Math.min(100, (car.persons / Math.max(1, car.spec.max_persons)) * 100);
       refs.fillEl.style.width = `${pct.toFixed(0)}%`;
       refs.fillEl.className =
-        pct >= 90 ? "meter-fill full" : pct >= 65 ? "meter-fill warn" : "meter-fill";
+        pct >= 90 ? "meter-fill full" : pct > 70 ? "meter-fill warn" : "meter-fill";
     }
   }
 

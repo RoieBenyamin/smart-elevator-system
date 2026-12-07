@@ -1,14 +1,42 @@
 /**
  * HiDPI 60 FPS HTML5 Canvas Building & Elevator Renderer.
  *
- * Dynamically scales all building floors cleanly inside the locked viewport
- * container with crisp floor labels, express skip shading, gliding elevator
- * cabins, animated sliding double doors, and color-coded passenger badges.
+ * Carbon Graphite dark engineering theme — dynamically scales all building
+ * floors cleanly inside the locked viewport container with crisp floor labels,
+ * express skip shading, gliding elevator cabins, animated sliding double doors,
+ * and high-contrast color-coded passenger badges.
  */
 
+const CANVAS_THEME = {
+  stageBg: "#0B0B0D",
+  shaftBg: "#121215",
+  shaftBorder: "#222226",
+  guideCable: "#222226",
+  floorGrid: "#1E1E22",
+  lobbyFill: "rgba(245, 158, 11, 0.08)",
+  lobbyLine: "rgba(245, 158, 11, 0.42)",
+  lobbyLabel: "#F59E0B",
+  floorLabel: "#71717A",
+  skippedFill: "rgba(39, 39, 42, 0.55)",
+  pillBg: "#1C1C21",
+  pillBorder: "#2E2E34",
+  pillText: "#FAFAFA",
+  carBody: "#18181B",
+  carDoor: "rgba(39, 39, 42, 0.90)",
+  carBoarding: "#10B981",
+  carMoving: "#34D399",
+  carWarn: "#F59E0B",
+  carFull: "#F43F5E",
+  carIdle: "#52525B",
+  badgeText: "#09090B",
+  carCountText: "#FAFAFA",
+  exitDot: "#34D399",
+  overflowText: "#F59E0B",
+};
+
 const FLOOR_COLORS = [
-  "#38bdf8", "#34d399", "#fbbf24", "#f472b6", "#a78bfa",
-  "#fb923c", "#2dd4bf", "#60a5fa", "#f87171", "#c084fc",
+  "#F59E0B", "#A78BFA", "#34D399", "#FB7185", "#FBBF24",
+  "#C4B5FD", "#6EE7B7", "#FDA4AF", "#FB923C", "#E879F9",
 ];
 
 function destinationColor(dstFloor) {
@@ -47,7 +75,7 @@ class BuildingRenderer {
     const { width, height } = this._resizeIfNeeded();
     const ctx = this.ctx;
 
-    ctx.fillStyle = "#09101d";
+    ctx.fillStyle = CANVAS_THEME.stageBg;
     ctx.fillRect(0, 0, width, height);
 
     const minFloor = building.min_floor;
@@ -74,11 +102,11 @@ class BuildingRenderer {
       const isLobby = building.lobby_floor === fl || (building.lobby_floor === null && fl === 0);
 
       if (isLobby) {
-        ctx.fillStyle = "rgba(245, 158, 11, 0.10)";
+        ctx.fillStyle = CANVAS_THEME.lobbyFill;
         ctx.fillRect(0, y, width, floorH);
       }
 
-      ctx.strokeStyle = isLobby ? "rgba(245, 158, 11, 0.50)" : "rgba(148, 163, 184, 0.15)";
+      ctx.strokeStyle = isLobby ? CANVAS_THEME.lobbyLine : CANVAS_THEME.floorGrid;
       ctx.lineWidth = isLobby ? 1.5 : 1;
       ctx.beginPath();
       ctx.moveTo(0, y + floorH);
@@ -86,7 +114,7 @@ class BuildingRenderer {
       ctx.stroke();
 
       if (isLobby || fl === minFloor || fl === maxFloor || (fl - minFloor) % labelStride === 0) {
-        ctx.fillStyle = isLobby ? "#fbbf24" : "#94a3b8";
+        ctx.fillStyle = isLobby ? CANVAS_THEME.lobbyLabel : CANVAS_THEME.floorLabel;
         ctx.textAlign = "right";
         const label = isLobby ? `L${fl}` : `F${fl}`;
         ctx.fillText(label, labelColW - 6, y + floorH * 0.5);
@@ -103,15 +131,15 @@ class BuildingRenderer {
       const sw = Math.max(8, shaftSlotW - shaftPadX * 2);
       const servedSet = new Set(elev.floors);
 
-      // Shaft background
-      ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+      // Shaft lane background & vertical rails
+      ctx.fillStyle = CANVAS_THEME.shaftBg;
       ctx.fillRect(sx, padTop, sw, height - padTop - padBottom);
-      ctx.strokeStyle = "#223047";
+      ctx.strokeStyle = CANVAS_THEME.shaftBorder;
       ctx.lineWidth = 1;
       ctx.strokeRect(sx, padTop, sw, height - padTop - padBottom);
 
-      // Guide cable
-      ctx.strokeStyle = "rgba(148, 163, 184, 0.14)";
+      // Center guide cable
+      ctx.strokeStyle = CANVAS_THEME.guideCable;
       ctx.beginPath();
       ctx.moveTo(sx + sw * 0.5, padTop);
       ctx.lineTo(sx + sw * 0.5, height - padBottom);
@@ -121,18 +149,21 @@ class BuildingRenderer {
       for (let fl = minFloor; fl <= maxFloor; fl++) {
         if (!servedSet.has(fl)) {
           const fy = floorToY(fl);
-          ctx.fillStyle = "rgba(51, 65, 85, 0.36)";
+          ctx.fillStyle = CANVAS_THEME.skippedFill;
           ctx.fillRect(sx + 1, fy + 1, sw - 2, Math.max(1, floorH - 2));
         }
       }
 
-      // Crisp shaft header pill
-      const pillW = Math.min(sw, 32);
+      // Crisp monochrome shaft header pill
+      const pillW = Math.min(sw, 36);
       const pillX = sx + (sw - pillW) * 0.5;
-      ctx.fillStyle = "#1e293b";
+      ctx.fillStyle = CANVAS_THEME.pillBg;
       this._roundRect(ctx, pillX, 6, pillW, 18, 4);
       ctx.fill();
-      ctx.fillStyle = "#e2e8f0";
+      ctx.strokeStyle = CANVAS_THEME.pillBorder;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = CANVAS_THEME.pillText;
       ctx.font = '700 10px "JetBrains Mono", monospace';
       ctx.textAlign = "center";
       ctx.fillText(elev.id, sx + sw * 0.5, 15.5);
@@ -152,14 +183,14 @@ class BuildingRenderer {
         this._roundRect(ctx, px, py, pillW, pillH, 3.5);
         ctx.fill();
 
-        ctx.fillStyle = "#04101d";
+        ctx.fillStyle = CANVAS_THEME.badgeText;
         ctx.font = `700 ${Math.max(8, Math.min(10, Math.floor(pillH * 0.72)))}px "JetBrains Mono", monospace`;
         ctx.textAlign = "center";
         ctx.fillText(`${p.dst}`, px + pillW * 0.5, yMid + 0.5);
       });
 
       if (paxList.length > maxVisible) {
-        ctx.fillStyle = "#fbbf24";
+        ctx.fillStyle = CANVAS_THEME.overflowText;
         ctx.font = '700 9px "JetBrains Mono", monospace';
         ctx.textAlign = "left";
         ctx.fillText(`+${paxList.length - maxVisible}`, labelColW + 2, yMid);
@@ -173,7 +204,7 @@ class BuildingRenderer {
         const px = shaftsX + shaftsW + 7 + idx * 12;
         ctx.save();
         ctx.globalAlpha = Math.max(0.18, p.fade);
-        ctx.fillStyle = "#34d399";
+        ctx.fillStyle = CANVAS_THEME.exitDot;
         ctx.beginPath();
         ctx.arc(px, yMid, Math.max(3, Math.min(5, floorH * 0.25)), 0, Math.PI * 2);
         ctx.fill();
@@ -184,21 +215,25 @@ class BuildingRenderer {
     // Draw gliding elevator cabins + sliding doors + onboard destination dots
     snapshot.cars.forEach((car, idx) => {
       const sx = shaftsX + idx * shaftSlotW + shaftPadX;
-      const sw = Math.max(22, shaftSlotW - shaftPadX * 2);
+      const sw = Math.max(8, shaftSlotW - shaftPadX * 2);
       const carH = Math.max(12, floorH - 2);
       const carY = floorToY(car.floorPos) + (floorH - carH) * 0.5;
       const carX = sx + 2;
-      const carW = sw - 4;
+      const carW = Math.max(4, sw - 4);
 
       const loadRatio = car.persons / Math.max(1, car.spec.max_persons);
-      const frameColor =
-        car.doorOpenRatio > 0.05
-          ? "#10b981"
-          : loadRatio >= 0.9
-            ? "#f43f5e"
-            : "#38bdf8";
+      let frameColor = CANVAS_THEME.carIdle;
+      if (car.doorOpenRatio > 0.05) {
+        frameColor = CANVAS_THEME.carBoarding;
+      } else if (loadRatio >= 0.9) {
+        frameColor = CANVAS_THEME.carFull;
+      } else if (loadRatio > 0.7) {
+        frameColor = CANVAS_THEME.carWarn;
+      } else if (car.status === "MOVING") {
+        frameColor = CANVAS_THEME.carMoving;
+      }
 
-      ctx.fillStyle = "#0f172a";
+      ctx.fillStyle = CANVAS_THEME.carBody;
       this._roundRect(ctx, carX, carY, carW, carH, 4);
       ctx.fill();
 
@@ -222,20 +257,26 @@ class BuildingRenderer {
       const closedFrac = 1 - car.doorOpenRatio;
       if (closedFrac > 0.01) {
         const panelW = (carW * 0.5) * closedFrac;
-        ctx.fillStyle = "rgba(51, 65, 85, 0.84)";
+        ctx.fillStyle = CANVAS_THEME.carDoor;
         ctx.fillRect(carX + 1, carY + 1, Math.max(0, panelW - 1), carH - 2);
         ctx.fillRect(carX + carW - panelW, carY + 1, Math.max(0, panelW - 1), carH - 2);
       }
 
-      // Cabin glowing frame
+      // Crisp semantic cabin border with subtle glow when active
+      ctx.save();
       ctx.strokeStyle = frameColor;
       ctx.lineWidth = car.doorOpenRatio > 0.05 ? 2 : 1.5;
+      if (car.status !== "IDLE") {
+        ctx.shadowColor = frameColor;
+        ctx.shadowBlur = 6;
+      }
       this._roundRect(ctx, carX, carY, carW, carH, 4);
       ctx.stroke();
+      ctx.restore();
 
       // High-contrast passenger count centered on cabin
       if (car.persons > 0) {
-        ctx.fillStyle = "#ffffff";
+        ctx.fillStyle = CANVAS_THEME.carCountText;
         ctx.font = `700 ${Math.max(8, Math.min(10, Math.floor(carH * 0.55)))}px "JetBrains Mono", monospace`;
         ctx.textAlign = "center";
         ctx.fillText(`${car.persons}`, carX + carW * 0.5, carY + carH * 0.52);
