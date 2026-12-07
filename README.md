@@ -94,6 +94,12 @@ python main.py simulate \
   --algorithm smart_dd
 ```
 
+### Launch the Interactive 60 FPS Web GUI & Algorithm Race
+```bash
+python main.py web
+# Open http://127.0.0.1:8000 in your browser
+```
+
 ### Run Tests
 ```bash
 pytest -v
@@ -135,7 +141,7 @@ This repository follows a clean trunk/develop branching model with **Conventiona
 | `#5` | Ilay | Kinematics physics engine & discrete-event simulator | Done |
 | `#6` | Roie | Strategy Pattern (`AllocationAlgorithm`) + FCFS & SCAN baselines | Done |
 | `#7` | Roie | Smart Destination Dispatch (Marginal Cost Insertion) | Done |
-| `#8` | Ilay | 60 FPS Web GUI + synchronized Algorithm Race mode | Planned |
+| `#8` | Ilay | 60 FPS Web GUI + synchronized Algorithm Race mode | Done |
 | `#9` | Roie | ESP32 C++ firmware & WiFi HTTP/JSON bridge + mock server | Planned |
 | `#10` | Ilay | Finalize `docs/TESTING.md` & full pytest suite | Planned |
 | `#11` | Roie | Benchmarks, `docs/RESULTS.md` & final polish | Planned |

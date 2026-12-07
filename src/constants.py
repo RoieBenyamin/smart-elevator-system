@@ -237,9 +237,21 @@ HTTP_STATUS_OK: Final[int] = 200
 # ==============================================================================
 # Web GUI & Animation Defaults
 # ==============================================================================
+WEB_STATIC_DIR: Final[Path] = PROJECT_ROOT / "src" / "web" / "static"
 WEB_DEFAULT_HOST: Final[str] = "127.0.0.1"
 WEB_DEFAULT_PORT: Final[int] = 8000
 WEB_TARGET_FPS: Final[int] = 60
 WEB_MIN_PLAYBACK_SPEED: Final[float] = 0.5
 WEB_MAX_PLAYBACK_SPEED: Final[float] = 20.0
 WEB_DEFAULT_PLAYBACK_SPEED: Final[float] = 1.0
+WEB_DEFAULT_GUI_REQUEST_COUNT: Final[int] = 45
+WEB_DEFAULT_GUI_DURATION_S: Final[float] = 180.0
+WEB_MAX_GUI_REQUEST_COUNT: Final[int] = 2000
+HTTP_STATUS_UNPROCESSABLE: Final[int] = 422
+HTTP_STATUS_BAD_REQUEST: Final[int] = 400
+HTTP_STATUS_BAD_GATEWAY: Final[int] = 502
+RACE_DEFAULT_ALGORITHMS: Final[tuple[str, ...]] = (
+    ALGO_FCFS,
+    ALGO_SCAN,
+    ALGO_SMART_DD,
+)

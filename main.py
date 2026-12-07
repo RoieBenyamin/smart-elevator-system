@@ -18,10 +18,13 @@ from src.constants import (
     EXAMPLE_CONFIG_PATH,
     PROFILE_MIXED,
     VALID_TRAFFIC_PROFILES,
+    WEB_DEFAULT_HOST,
+    WEB_DEFAULT_PORT,
 )
 from src.generator import RequestGenerator, TrafficProfile
 from src.simulator import SimulationEngine
 from src.validation import ContractValidationError, ContractValidator
+from src.web import create_app
 
 
 def _handle_generate(args: argparse.Namespace) -> int:
@@ -94,6 +97,25 @@ def _handle_simulate(args: argparse.Namespace) -> int:
         f"P95 Total: {summary.p95_total_time_s:.2f}s | "
         f"Overflow Retries: {summary.overflow_requeues}"
     )
+    return CLI_EXIT_OK
+
+
+def _handle_web(args: argparse.Namespace) -> int:
+    """
+    Launch the FastAPI interactive Web GUI server using Uvicorn.
+
+    Input:
+        args (argparse.Namespace): Parsed CLI arguments (host, port).
+    Output:
+        int: Process exit code (CLI_EXIT_OK upon clean server shutdown).
+    """
+    import uvicorn
+
+    print(
+        f"Starting Smart Elevator Web GUI at http://{args.host}:{args.port} "
+        "(Ctrl+C to stop)"
+    )
+    uvicorn.run(create_app(), host=args.host, port=args.port)
     return CLI_EXIT_OK
 
 
@@ -185,6 +207,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="Allocation algorithm to run.",
     )
     sim_parser.set_defaults(handler=_handle_simulate)
+
+    web_parser = subparsers.add_parser(
+        "web",
+        help="Launch the interactive 60 FPS Web Visualization GUI & Algorithm Race server.",
+    )
+    web_parser.add_argument(
+        "--host",
+        type=str,
+        default=WEB_DEFAULT_HOST,
+        help="Bind host address.",
+    )
+    web_parser.add_argument(
+        "--port",
+        type=int,
+        default=WEB_DEFAULT_PORT,
+        help="Bind TCP port.",
+    )
+    web_parser.set_defaults(handler=_handle_web)
 
     return parser
 

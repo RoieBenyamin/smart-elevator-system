@@ -1,0 +1,236 @@
+"""End-to-end FastAPI Web GUI API, file upload, Algorithm Race, and CSV export tests."""
+
+import copy
+import json
+from pathlib import Path
+from typing import Any, Final
+
+import pytest
+from fastapi.testclient import TestClient
+
+from src.constants import (
+    ALGO_FCFS,
+    ALGO_SCAN,
+    ALGO_SMART_DD,
+    CSV_ENCODING,
+    HTTP_STATUS_OK,
+    HTTP_STATUS_UNPROCESSABLE,
+    PROFILE_MORNING_UP_PEAK,
+)
+from src.validation import ContractValidator
+from src.web import create_app
+
+GEN_COUNT: Final[int] = 25
+GEN_DURATION_S: Final[float] = 150.0
+GEN_SEED: Final[int] = 42
+PRESET_MIN_COUNT: Final[int] = 3
+RACE_ALGO_COUNT: Final[int] = 3
+EVENTS_PER_REQUEST: Final[int] = 3
+FIRST_INDEX: Final[int] = 0
+
+
+@pytest.fixture(scope="module")
+def client() -> TestClient:
+    """
+    Create a reusable FastAPI TestClient bound to create_app().
+
+    Input:
+        None.
+    Output:
+        TestClient: Configured synchronous HTTP test client.
+    """
+    return TestClient(create_app())
+
+
+@pytest.mark.e2e
+def test_index_and_static_assets_served_cleanly(client: TestClient) -> None:
+    """
+    Verify GET /, /api/health, CSS, and all modular JS files return HTTP 200.
+
+    Input:
+        client (TestClient): FastAPI test client fixture.
+    Output:
+        None: Raises AssertionError if any asset fails to serve.
+    """
+    index_resp = client.get("/")
+    assert index_resp.status_code == HTTP_STATUS_OK
+    assert "Smart Elevator Allocation System" in index_resp.text
+    assert "Algorithm Race" in index_resp.text
+
+    for asset in (
+        "/static/styles.css",
+        "/static/js/playback.js",
+        "/static/js/renderer.js",
+        "/static/js/app.js",
+    ):
+        asset_resp = client.get(asset)
+        assert asset_resp.status_code == HTTP_STATUS_OK
+        assert len(asset_resp.text) > FIRST_INDEX
+
+    health_resp = client.get("/api/health")
+    assert health_resp.status_code == HTTP_STATUS_OK
+    health = health_resp.json()
+    assert health["status"] == "ok"
+    assert ALGO_SMART_DD in health["algorithms"]
+
+
+@pytest.mark.e2e
+def test_presets_and_config_validation_endpoints(client: TestClient) -> None:
+    """
+    Verify GET /api/presets returns strictly valid CONTRACT.md presets and
+    POST /api/validate-config rejects extra keys or Section-13 violations with 422.
+
+    Input:
+        client (TestClient): FastAPI test client fixture.
+    Output:
+        None: Raises AssertionError on validation mismatch.
+    """
+    validator = ContractValidator()
+    presets_resp = client.get("/api/presets")
+    assert presets_resp.status_code == HTTP_STATUS_OK
+    presets = presets_resp.json()["presets"]
+    assert len(presets) >= PRESET_MIN_COUNT
+
+    for preset in presets:
+        validator.validate_config_dict(preset["config"])
+        val_resp = client.post(
+            "/api/validate-config",
+            json={"config": preset["config"]},
+        )
+        assert val_resp.status_code == HTTP_STATUS_OK
+        assert val_resp.json()["valid"] is True
+
+    bad_cfg = copy.deepcopy(presets[FIRST_INDEX]["config"])
+    bad_cfg["extra_forbidden_key"] = True
+    bad_resp = client.post("/api/validate-config", json={"config": bad_cfg})
+    assert bad_resp.status_code == HTTP_STATUS_UNPROCESSABLE
+
+
+@pytest.mark.e2e
+def test_generate_simulate_race_and_export_csv_full_user_workflow(
+    client: TestClient,
+    tmp_path: Path,
+) -> None:
+    """
+    Verify the complete Web GUI user flow: select preset -> generate traffic ->
+    run single simulation -> run 3-way Algorithm Race -> download & contract-validate output.csv.
+
+    Input:
+        client (TestClient): FastAPI test client fixture.
+        tmp_path (Path): Pytest temporary directory.
+    Output:
+        None: Raises AssertionError if any step fails or produces invalid contract data.
+    """
+    validator = ContractValidator()
+    presets = client.get("/api/presets").json()["presets"]
+    office_cfg: dict[str, Any] = presets[FIRST_INDEX]["config"]
+    parsed_cfg = validator.validate_config_dict(office_cfg)
+
+    # 1. Generate deterministic requests
+    gen_resp = client.post(
+        "/api/generate-requests",
+        json={
+            "config": office_cfg,
+            "profile": PROFILE_MORNING_UP_PEAK,
+            "count": GEN_COUNT,
+            "duration_s": GEN_DURATION_S,
+            "seed": GEN_SEED,
+        },
+    )
+    assert gen_resp.status_code == HTTP_STATUS_OK
+    gen_data = gen_resp.json()
+    assert gen_data["count"] == GEN_COUNT
+    requests_list = gen_data["requests"]
+
+    # 2. Run single simulation (smart_dd)
+    sim_resp = client.post(
+        "/api/simulate",
+        json={
+            "config": office_cfg,
+            "requests": requests_list,
+            "algorithm": ALGO_SMART_DD,
+        },
+    )
+    assert sim_resp.status_code == HTTP_STATUS_OK
+    sim_data = sim_resp.json()
+    assert sim_data["algorithm"] == ALGO_SMART_DD
+    assert sim_data["summary"]["completed_requests"] == GEN_COUNT
+    assert len(sim_data["trace_segments"]) > FIRST_INDEX
+    assert len(sim_data["output_rows"]) >= GEN_COUNT * EVENTS_PER_REQUEST
+
+    # 3. Export output.csv and validate strictly against CONTRACT.md Section 12
+    csv_resp = client.post(
+        "/api/export-csv",
+        json={"output_rows": sim_data["output_rows"]},
+    )
+    assert csv_resp.status_code == HTTP_STATUS_OK
+    assert "text/csv" in csv_resp.headers["content-type"]
+    out_csv_path = tmp_path / "downloaded_output.csv"
+    out_csv_path.write_text(csv_resp.text, encoding=CSV_ENCODING)
+    validated_out = validator.validate_output_csv(out_csv_path, parsed_cfg)
+    assert len(validated_out) == len(sim_data["output_rows"])
+
+    # 4. Run 3-way synchronized Algorithm Race (FCFS vs SCAN vs Smart DD)
+    race_resp = client.post(
+        "/api/race",
+        json={
+            "config": office_cfg,
+            "requests": requests_list,
+            "algorithms": [ALGO_FCFS, ALGO_SCAN, ALGO_SMART_DD],
+        },
+    )
+    assert race_resp.status_code == HTTP_STATUS_OK
+    race_data = race_resp.json()
+    assert len(race_data["algorithms"]) == RACE_ALGO_COUNT
+    assert len(race_data["leaderboard"]) == RACE_ALGO_COUNT
+    assert race_data["max_end_time_s"] > FIRST_INDEX
+    assert (
+        race_data["runs"][ALGO_SMART_DD]["summary"]["avg_total_time_s"]
+        < race_data["runs"][ALGO_FCFS]["summary"]["avg_total_time_s"]
+    )
+
+
+@pytest.mark.e2e
+def test_file_upload_config_and_requests_endpoints(
+    client: TestClient,
+    example_config_dict: dict[str, Any],
+) -> None:
+    """
+    Verify multipart file upload endpoints for config.json and requests.csv
+    accept valid contract files and reject malformed uploads cleanly.
+
+    Input:
+        client (TestClient): FastAPI test client fixture.
+        example_config_dict (dict[str, Any]): Canonical Ariel Tower config fixture.
+    Output:
+        None: Raises AssertionError if upload handling fails.
+    """
+    cfg_bytes = json.dumps(example_config_dict).encode(CSV_ENCODING)
+    up_cfg = client.post(
+        "/api/upload-config",
+        files={"file": ("example.config.json", cfg_bytes, "application/json")},
+    )
+    assert up_cfg.status_code == HTTP_STATUS_OK
+    assert up_cfg.json()["building_name"] == "Ariel Tower"
+
+    req_csv_bytes = (
+        "request_id,time_s,src,dst\nR1,1.00,0,12\nR2,5.50,10,0\n"
+    ).encode(CSV_ENCODING)
+    up_reqs = client.post(
+        "/api/upload-requests",
+        files={"file": ("requests.csv", req_csv_bytes, "text/csv")},
+        data={"config_json": json.dumps(example_config_dict)},
+    )
+    assert up_reqs.status_code == HTTP_STATUS_OK
+    assert up_reqs.json()["count"] == 2
+
+    # Unsorted CSV must return HTTP 422
+    bad_csv_bytes = (
+        "request_id,time_s,src,dst\nR2,5.50,10,0\nR1,1.00,0,12\n"
+    ).encode(CSV_ENCODING)
+    bad_reqs = client.post(
+        "/api/upload-requests",
+        files={"file": ("bad.csv", bad_csv_bytes, "text/csv")},
+        data={"config_json": json.dumps(example_config_dict)},
+    )
+    assert bad_reqs.status_code == HTTP_STATUS_UNPROCESSABLE
