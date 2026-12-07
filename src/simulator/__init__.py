@@ -1,5 +1,10 @@
 """Public exports for the discrete-event elevator simulator package."""
 
+from src.simulator.benchmark import (
+    AlgorithmBenchmarkStats,
+    BenchmarkRunner,
+    BenchmarkScenarioResult,
+)
 from src.simulator.elevator_car import (
     AnimationSegment,
     ElevatorCar,
@@ -14,7 +19,10 @@ from src.simulator.protocols import (
 )
 
 __all__ = [
+    "AlgorithmBenchmarkStats",
     "AnimationSegment",
+    "BenchmarkRunner",
+    "BenchmarkScenarioResult",
     "ElevatorAllocatorProtocol",
     "ElevatorCar",
     "EventQueue",

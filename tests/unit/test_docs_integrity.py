@@ -13,6 +13,7 @@ REQUIRED_DESIGN_DOCS: Final[tuple[str, ...]] = (
     "HLD.md",
     "LLD.md",
     "TESTING.md",
+    "RESULTS.md",
 )
 
 OPTIMIZATION_REQUIRED_TOKENS: Final[tuple[str, ...]] = (
@@ -50,6 +51,15 @@ TESTING_REQUIRED_TOKENS: Final[tuple[str, ...]] = (
     "pytest -v",
     "Section-13",
     "additionalProperties: false",
+)
+
+RESULTS_REQUIRED_TOKENS: Final[tuple[str, ...]] = (
+    "```mermaid",
+    "xychart-beta",
+    "DROPOFF - ASSIGN",
+    "Destination Dispatch Tower",
+    "Ariel Tower",
+    "python main.py benchmark",
 )
 
 MARKDOWN_LINK_PATTERN: Final[re.Pattern[str]] = re.compile(
@@ -126,6 +136,7 @@ def test_design_docs_contain_required_sections_and_concepts() -> None:
         ("HLD.md", HLD_REQUIRED_TOKENS),
         ("LLD.md", LLD_REQUIRED_TOKENS),
         ("TESTING.md", TESTING_REQUIRED_TOKENS),
+        ("RESULTS.md", RESULTS_REQUIRED_TOKENS),
     )
 
     for filename, tokens in doc_expectations:
@@ -147,7 +158,7 @@ def test_mermaid_blocks_use_supported_diagram_types() -> None:
     Output:
         None: Raises AssertionError if any Mermaid block is malformed.
     """
-    for filename in ("HLD.md", "LLD.md", "TESTING.md"):
+    for filename in ("HLD.md", "LLD.md", "TESTING.md", "RESULTS.md"):
         content: str = _read_doc(filename)
         blocks: list[str] = MERMAID_BLOCK_PATTERN.findall(content)
         assert len(blocks) >= MIN_MERMAID_BLOCKS_PER_DIAGRAM_DOC, (

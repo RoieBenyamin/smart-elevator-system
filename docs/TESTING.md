@@ -88,7 +88,8 @@ python main.py web --host 127.0.0.1 --port 8000
 | **Web GUI & Algorithm Race API** | `#8` | `tests/e2e/test_web_api.py` | 4 | FastAPI HTML/CSS/JS asset serving, `/api/health`, `/api/presets`, `/api/validate-config`, `/api/upload-config`, `/api/upload-requests`, `/api/generate-requests`, `/api/simulate`, `/api/race`, `/api/export-csv` Section-12 CSV validation, HTTP 422 rejection of malformed configs/CSVs. | Passing (4/4) |
 | **ESP32 Protocol, Loopback & Firmware** | `#9` | `tests/unit/test_esp32_protocol.py`, `tests/e2e/test_esp32_loopback.py` | 5 | Exact zero-extra-key `/init`, `/allocate`, `/state` payloads; Rule #8 response validation; unreachable-host & timeout handling; live TCP HTTP `RunningESP32MockServer` matching in-process `SmartDestinationDispatchAlgorithm` bit-for-bit; Web GUI ESP32 delegation; C++ firmware structure & routes. | Passing (5/5) |
 | **Edge Cases, Stress & Quality Audit** | `#10` | `tests/integration/test_edge_cases_and_stress.py`, `tests/unit/test_code_quality_audit.py` | 8 | Zero door times (`0.0s`) & `std=0` boundary; empty request stream `[]`; late-joiner boarding while doors open; mid-flight safe kinematic diversion; 3-bank disjoint express tower across all 3 algorithms; 160-request high-burst stress test on Ariel Tower; full AST docstring hygiene audit across entire repo. | Passing (8/8) |
-| **TOTAL** | **`#1–#10`** | **14 Test Modules** | **83** | **Full End-to-End Coverage** | **83/83 Passing (100%)** |
+| **Reproducible Benchmark CLI & Results** | `#11` | `tests/e2e/test_benchmark_cli.py`, `tests/unit/test_docs_integrity.py` | 1 | `BenchmarkRunner` multi-building evaluation + `python main.py benchmark --markdown-out` E2E verification; `docs/RESULTS.md` integrity & `xychart-beta` validation. | Passing (1/1) |
+| **TOTAL** | **`#1–#11`** | **15 Test Modules** | **84** | **Full End-to-End Coverage** | **84/84 Passing (100%)** |
 
 ---
 

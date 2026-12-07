@@ -10,6 +10,9 @@ from typing import Optional
 from src.algorithms import AlgorithmFactory
 from src.constants import (
     ALGO_SMART_DD,
+    BENCHMARK_DEFAULT_DURATION_S,
+    BENCHMARK_DEFAULT_REQUEST_COUNT,
+    BENCHMARK_DEFAULT_SEEDS,
     CLI_EXIT_ERROR,
     CLI_EXIT_OK,
     CSV_ENCODING,
@@ -25,7 +28,7 @@ from src.constants import (
 )
 from src.esp32 import create_esp32_mock_app
 from src.generator import RequestGenerator, TrafficProfile
-from src.simulator import SimulationEngine
+from src.simulator import BenchmarkRunner, SimulationEngine
 from src.validation import ContractValidationError, ContractValidator
 from src.web import create_app
 
@@ -142,6 +145,34 @@ def _handle_esp32_mock(args: argparse.Namespace) -> int:
         "(Ctrl+C to stop)"
     )
     uvicorn.run(create_esp32_mock_app(), host=args.host, port=args.port)
+    return CLI_EXIT_OK
+
+
+def _handle_benchmark(args: argparse.Namespace) -> int:
+    """
+    Execute the reproducible multi-building, multi-seed benchmark suite
+    comparing FCFS, SCAN, and Smart Destination Dispatch.
+
+    Input:
+        args (argparse.Namespace): Parsed CLI arguments (count, duration, seeds, markdown_out).
+    Output:
+        int: Process exit code (CLI_EXIT_OK on success).
+    """
+    seeds = tuple(int(tok.strip()) for tok in args.seeds.split(",") if tok.strip())
+    runner = BenchmarkRunner(
+        seeds=seeds,
+        request_count=args.count,
+        duration_s=args.duration,
+    )
+    results = runner.run_all()
+    table = BenchmarkRunner.format_markdown_table(results)
+    print(table)
+
+    if args.markdown_out:
+        out_path = Path(args.markdown_out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(table + "\n", encoding=CSV_ENCODING)
+        print(f"\nSaved benchmark table -> {out_path}")
     return CLI_EXIT_OK
 
 
@@ -275,6 +306,36 @@ def build_parser() -> argparse.ArgumentParser:
         help="Bind TCP port.",
     )
     mock_parser.set_defaults(handler=_handle_esp32_mock)
+
+    bench_parser = subparsers.add_parser(
+        "benchmark",
+        help="Run multi-building, multi-seed comparative benchmarks (FCFS vs SCAN vs Smart DD).",
+    )
+    bench_parser.add_argument(
+        "--count",
+        type=int,
+        default=BENCHMARK_DEFAULT_REQUEST_COUNT,
+        help="Requests per simulation run.",
+    )
+    bench_parser.add_argument(
+        "--duration",
+        type=float,
+        default=BENCHMARK_DEFAULT_DURATION_S,
+        help="Arrival window in seconds per run.",
+    )
+    bench_parser.add_argument(
+        "--seeds",
+        type=str,
+        default=",".join(str(s) for s in BENCHMARK_DEFAULT_SEEDS),
+        help="Comma-separated list of deterministic integer seeds.",
+    )
+    bench_parser.add_argument(
+        "--markdown-out",
+        type=str,
+        default=None,
+        help="Optional output path to save the formatted Markdown benchmark table.",
+    )
+    bench_parser.set_defaults(handler=_handle_benchmark)
 
     return parser
 
