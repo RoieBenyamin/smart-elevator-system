@@ -417,8 +417,8 @@ float SmartDestinationDispatchAllocator::computeSynergyAndMetadataAdjustment(
       shadow.active_passenger_count == 0 &&
       shadow.current_floor == metadata_.lobby_floor && eligible_count >= 2) {
     adjustment += metadata_.is_office
-                      ? IDLE_LOBBY_BIAS_WEIGHT
-                      : (IDLE_LOBBY_BIAS_WEIGHT * ZONE_EXCLUSIVITY_WEIGHT_S);
+                      ? IDLE_LOBBY_BIAS_S
+                      : (IDLE_LOBBY_BIAS_S * NON_OFFICE_LOBBY_BIAS_FACTOR);
   }
 
   return adjustment;

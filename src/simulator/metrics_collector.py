@@ -57,9 +57,12 @@ class MetricsCollector:
         self._dropoff_times: dict[str, float] = {}
         self._assigned_elevator: dict[str, str] = {}
 
-        # True end-to-end passenger tracking across Section-9 retries
+        # Passenger-level tracking across Section-9 retries. A passenger is
+        # identified by the request_id of their original call (the "root").
         self._root_assign_times: dict[str, float] = {}
+        self._root_pickup_times: dict[str, float] = {}
         self._root_dropoff_times: dict[str, float] = {}
+        self._root_elevator: dict[str, str] = {}
         self._retry_to_root: dict[str, str] = {}
         self._overflow_requeues: int = ZERO_INT
         self._initial_request_count: int = ZERO_INT
@@ -149,6 +152,9 @@ class MetricsCollector:
             None.
         """
         self._pickup_times[request.request_id] = door_open_time_s
+        root_id = self._retry_to_root.get(request.request_id, request.request_id)
+        self._root_pickup_times[root_id] = door_open_time_s
+        self._root_elevator[root_id] = elevator_id
         self._last_event_time_s = max(self._last_event_time_s, door_open_time_s)
         self._output_rows.append(
             OutputRow(
@@ -196,23 +202,34 @@ class MetricsCollector:
 
     def request_metrics(self) -> list[RequestMetrics]:
         """
-        Build per-request timing breakdowns for all completed requests.
+        Build passenger-level timing records for every delivered passenger.
+
+        A passenger whose car arrived full gets a new request_id on retry
+        (CONTRACT.md Section 9). Measuring each request_id on its own would
+        restart the clock at every retry and hide the time already spent
+        waiting. Here every record is keyed by the original request_id:
+        ASSIGN is the original call time, PICKUP and DROPOFF are those of the
+        leg that actually carried the passenger. Without retries this equals
+        the per-request_id calculation from output.csv.
 
         Input:
             None.
         Output:
-            list[RequestMetrics]: Completed request timing records.
+            list[RequestMetrics]: One record per delivered passenger.
         """
         metrics: list[RequestMetrics] = []
-        for req_id, dropoff_t in self._dropoff_times.items():
-            if req_id in self._assign_times and req_id in self._pickup_times:
+        for root_id, assign_t in self._root_assign_times.items():
+            if (
+                root_id in self._root_dropoff_times
+                and root_id in self._root_pickup_times
+            ):
                 metrics.append(
                     RequestMetrics(
-                        request_id=req_id,
-                        elevator_id=self._assigned_elevator[req_id],
-                        assign_time_s=self._assign_times[req_id],
-                        pickup_time_s=self._pickup_times[req_id],
-                        dropoff_time_s=dropoff_t,
+                        request_id=root_id,
+                        elevator_id=self._root_elevator[root_id],
+                        assign_time_s=assign_t,
+                        pickup_time_s=self._root_pickup_times[root_id],
+                        dropoff_time_s=self._root_dropoff_times[root_id],
                     )
                 )
         return metrics
@@ -223,7 +240,8 @@ class MetricsCollector:
         simulation_end_time_s: Optional[float] = None,
     ) -> SimulationSummary:
         """
-        Aggregate all waiting, ride, total journey, P95, max, and end-to-end KPIs.
+        Aggregate passenger-level waiting, ride, total journey, P95 and max KPIs.
+        For every passenger total = waiting + ride, so the averages add up too.
 
         Input:
             elevator_metrics (tuple[ElevatorMetrics, ...]): Per-elevator summaries.
@@ -244,7 +262,6 @@ class MetricsCollector:
                 avg_total_time_s=ZERO_FLOAT,
                 p95_total_time_s=ZERO_FLOAT,
                 max_total_time_s=ZERO_FLOAT,
-                avg_end_to_end_passenger_time_s=ZERO_FLOAT,
                 simulation_end_time_s=simulation_end_time_s
                 if simulation_end_time_s is not None
                 else self._last_event_time_s,
@@ -263,15 +280,6 @@ class MetricsCollector:
             ),
         )
 
-        e2e_times = [
-            self._root_dropoff_times[root_id] - assign_t
-            for root_id, assign_t in self._root_assign_times.items()
-            if root_id in self._root_dropoff_times
-        ]
-        avg_e2e = (
-            sum(e2e_times) / len(e2e_times) if e2e_times else ZERO_FLOAT
-        )
-
         return SimulationSummary(
             algorithm_name=self._algorithm_name,
             total_requests=self._initial_request_count,
@@ -281,8 +289,7 @@ class MetricsCollector:
             avg_ride_time_s=sum(ride_times) / count,
             avg_total_time_s=sum(total_times) / count,
             p95_total_time_s=total_times[p95_idx],
-            max_total_time_s=total_times[-SINGLE_PERSON_STEP],
-            avg_end_to_end_passenger_time_s=avg_e2e,
+            max_total_time_s=total_times[-1],
             simulation_end_time_s=simulation_end_time_s
             if simulation_end_time_s is not None
             else self._last_event_time_s,

@@ -1,23 +1,25 @@
 # ESP32 Smart Elevator Allocator Firmware (`firmware/`)
 
-This folder contains the standalone C++ implementation of **`SmartDestinationDispatchAlgorithm`** (Minimum Marginal Cost Insertion with exact trapezoidal/triangular kinematics, LOOK directional rollout, capacity enforcement, destination grouping, and `BuildingMetadata` awareness) compiled for the **ESP32 microcontroller**.
+This folder contains the standalone C++ implementation of **`SmartDestinationDispatchAlgorithm`** (Minimum Marginal Cost Insertion with exact trapezoidal/triangular kinematics, LOOK directional rollout, capacity enforcement, destination grouping, and `BuildingMetadata` awareness) written for the **ESP32 microcontroller** (PlatformIO / Arduino framework).
 
-All large buffers (`ElevatorSpec`, `ShadowElevator`, rollout scratchpads) live in static DRAM rather than the Arduino `loopTask` stack (`-DARDUINO_LOOP_STACK_SIZE=16384`), eliminating stack-overflow risk on physical ESP32 hardware.
+> **Verification status.** The firmware is not compiled or run by the automated tests, and the loopback tests use a Python mock server that runs the Python algorithm. The C++ allocator has not been verified against the Python implementation. Known differences: it uses `float` instead of `double` (ties and long simulations can round differently), it tracks at most 64 active passengers per car (`MAX_ACTIVE_PASSENGERS`, extra passengers are silently not tracked), and it does not reject JSON messages with keys outside the contract (the PC side validates every message before sending).
+
+All large buffers (`ElevatorSpec`, `ShadowElevator`, rollout scratchpads) live in static DRAM rather than on the Arduino `loopTask` stack, and the stack size is raised to 16 KB (`-DARDUINO_LOOP_STACK_SIZE=16384`) to reduce the risk of a stack overflow.
 
 ---
 
-## 1. WiFi HTTP/JSON REST Protocol (`CONTRACT.md` Exact)
+## 1. WiFi HTTP/JSON REST Protocol (`CONTRACT.md` messages)
 
 | Endpoint | Method | Payload | Response |
 |---|---|---|---|
 | `/health` | `GET` | None | `{"status":"ok","mode":"esp32_hardware","algorithm":"smart_dd",...}` |
-| `/init` | `POST` | Exact `SimulationConfig` JSON | `{"status":"initialized","elevators":N}` |
-| `/allocate` | `POST` | Exact `Request` JSON | Exact `Response` JSON: `{"request_id":"R1","elevator_id":"E1"}` (zero extra keys) |
-| `/state` | `POST` | Exact `ElevatorState` JSON | `{"status":"updated"}` |
+| `/init` | `POST` | `SimulationConfig` JSON | `{"status":"initialized","elevators":N}` |
+| `/allocate` | `POST` | `Request` JSON | `Response` JSON: `{"request_id":"R1","elevator_id":"E1"}` (zero extra keys) |
+| `/state` | `POST` | `ElevatorState` JSON | `{"status":"updated"}` |
 
 ---
 
-## 2. Important Hardware & WiFi Tips (Read First!)
+## 2. Hardware and WiFi Notes
 
 - **Use a 2.4 GHz WiFi / Mobile Hotspot**: Standard ESP32 boards support **2.4 GHz WiFi only** (not 5 GHz) and cannot log into university Captive Portals / WPA2-Enterprise (`eduroam`). For classroom demos, turn on a **2.4 GHz Mobile Hotspot** (iPhone: enable *Maximize Compatibility*; Android: select *2.4 GHz band*) and connect **both your laptop and the ESP32** to it.
 - **USB Serial Driver (Windows)**: If Windows does not assign a COM port when plugging in the ESP32, install the **CP2102** (Silicon Labs) or **CH340** USB-to-UART driver matching your board.
@@ -82,4 +84,4 @@ python main.py simulate --config contracts/examples/example.config.json --reques
 
 ## 6. Note on Optional BLE Transport Extension
 
-Because `SmartDestinationDispatchAllocator` (`include/smart_dd.h` & `src/smart_dd.cpp`) is completely decoupled from `WebServer` (`src/main.cpp`), swapping WiFi HTTP for **Bluetooth Low Energy (BLE Nordic UART Service / GATT Characteristics)** only requires forwarding newline-delimited `CONTRACT.md` JSON frames from a `BLECharacteristicCallbacks::onWrite` handler into the exact same `allocator.initialize()` / `allocator.allocate()` / `allocator.updateState()` methods.
+Because `SmartDestinationDispatchAllocator` (`include/smart_dd.h` & `src/smart_dd.cpp`) is completely decoupled from `WebServer` (`src/main.cpp`), swapping WiFi HTTP for **Bluetooth Low Energy (BLE Nordic UART Service / GATT Characteristics)** only requires forwarding newline-delimited `CONTRACT.md` JSON frames from a `BLECharacteristicCallbacks::onWrite` handler into the same `allocator.initialize()` / `allocator.allocate()` / `allocator.updateState()` methods.

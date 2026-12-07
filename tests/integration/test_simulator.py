@@ -220,8 +220,14 @@ def test_full_elevator_triggers_deterministic_section_9_retry() -> None:
         EventType.PICKUP,
         EventType.DROPOFF,
     }
-    assert result.summary.avg_end_to_end_passenger_time_s >= (
-        result.summary.avg_total_time_s
+    # Passenger-level KPIs: R2's clock starts at its original call (t=0), not
+    # at the retry, so the worst total time is R2_retry1's DROPOFF - 0.
+    retry_dropoff = next(
+        r.time_s for r in retry_rows if r.event == EventType.DROPOFF
+    )
+    assert result.summary.max_total_time_s == pytest.approx(retry_dropoff - TIME_ZERO)
+    assert result.summary.avg_total_time_s == pytest.approx(
+        result.summary.avg_waiting_time_s + result.summary.avg_ride_time_s
     )
 
 
