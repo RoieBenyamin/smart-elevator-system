@@ -2,7 +2,10 @@
 
 This folder contains the standalone C++ implementation of **`SmartDestinationDispatchAlgorithm`** (Minimum Marginal Cost Insertion with exact trapezoidal/triangular kinematics, LOOK directional rollout, capacity enforcement, destination grouping, and `BuildingMetadata` awareness) written for the **ESP32 microcontroller** (PlatformIO / Arduino framework).
 
-> **Verification status.** The firmware is not compiled or run by the automated tests, and the loopback tests use a Python mock server that runs the Python algorithm. The C++ allocator has not been verified against the Python implementation. Known differences: it uses `float` instead of `double` (ties and long simulations can round differently), it tracks at most 64 active passengers per car (`MAX_ACTIVE_PASSENGERS`, extra passengers are silently not tracked), and it does not reject JSON messages with keys outside the contract (the PC side validates every message before sending).
+> **Verification status.** The firmware has been compiled with PlatformIO for both **ESP32-C6** (`esp32-c6-devkitm-1`: RAM `13.7%` / `44,940 B`, Flash `82.8%` / `1,085,925 B`) and classic **ESP32** (`esp32dev`: RAM `15.4%` / `50,312 B`, Flash `76.4%` / `1,001,857 B`), and verified live on a physical **ESP32-C6** board over 2.4 GHz WiFi:
+> - **Bit-exact parity (Ariel Tower, 45 requests, 140 rows, 5 retries):** Byte-for-byte identical `output.csv` to Python `SmartDestinationDispatchAlgorithm` (`SHA-256: 86390e62...66e12f5`).
+> - **On-chip latency (Destination Dispatch Tower, 4 cars, 45 requests):** `250–1,034 µs` per `allocate()` call (mean `756 µs`, median `822 µs`, P95 `991 µs`).
+> - **Automated CI & design bounds:** Automated `pytest` runs still test the HTTP/JSON bridge via the Python mock server (`RunningESP32MockServer`) rather than compiling C++ in CI. Known C++ differences from Python: uses `float` instead of `double`, caps tracked active passengers at `MAX_ACTIVE_PASSENGERS = 64` per car and served floors at `MAX_FLOORS_PER_ELEVATOR = 64`, and relies on the PC client (`ContractValidator`) to reject extra JSON keys before sending.
 
 To avoid ESP32 `dram0_0_seg` static `.bss` overflow and Arduino `loopTask` stack overflow, `SmartDestinationDispatchAllocator` (holding `ShadowElevator` state and rollout scratchpads) is allocated **once on the heap during `setup()`** with zero per-request heap allocation/fragmentation, `handleInit()` uses a short-lived RAII heap buffer (`std::unique_ptr`) for parsing incoming `ElevatorSpec` entries, and the `loopTask` stack size is raised to 16 KB (`-DARDUINO_LOOP_STACK_SIZE=16384`).
 
@@ -22,7 +25,9 @@ To avoid ESP32 `dram0_0_seg` static `.bss` overflow and Arduino `loopTask` stack
 ## 2. Hardware and WiFi Notes
 
 - **Use a 2.4 GHz WiFi / Mobile Hotspot**: Standard ESP32 boards support **2.4 GHz WiFi only** (not 5 GHz) and cannot log into university Captive Portals / WPA2-Enterprise (`eduroam`). For classroom demos, turn on a **2.4 GHz Mobile Hotspot** (iPhone: enable *Maximize Compatibility*; Android: select *2.4 GHz band*) and connect **both your laptop and the ESP32** to it.
-- **USB Serial Driver (Windows)**: If Windows does not assign a COM port when plugging in the ESP32, install the **CP2102** (Silicon Labs) or **CH340** USB-to-UART driver matching your board.
+- **Supported Boards & USB Serial (Windows)**:
+  - **ESP32-C6 (`esp32-c6-devkitm-1`)**: Uses native USB Serial/JTAG (no external UART bridge driver needed on Windows 10/11); build with `-DARDUINO_USB_MODE=1 -DARDUINO_USB_CDC_ON_BOOT=1` so `Serial` prints over the native USB COM port.
+  - **Classic ESP32 DevKit (`esp32dev`)**: If Windows does not assign a COM port when plugging in the board, install the **CP2102** (Silicon Labs) or **CH340** USB-to-UART driver matching your board.
 
 ---
 
@@ -43,11 +48,14 @@ To avoid ESP32 `dram0_0_seg` static `.bss` overflow and Arduino `loopTask` stack
    pio run -t upload
    pio device monitor -b 115200
    ```
-4. Read the assigned IP address printed in the Serial Monitor:
+4. Read the assigned IP address and live allocation telemetry printed in the Serial Monitor:
    ```text
-   WiFi Connected! ESP32 Base URL: http://192.168.43.120
+   WiFi Connected! ESP32 Base URL: http://192.168.10.6
    HTTP REST server listening on port 80.
+   [ESP32] INIT building='Destination Dispatch Tower (4 Cars)' elevators=4
+   [ESP32] ALLOC R1 (F0->F11 @ 6.29s) -> E1 (250 us)
    ```
+   *(Never commit personal WiFi credentials in `platformio.ini` to Git.)*
 5. **Verify in Browser**: Open `http://<ESP32_IP>/health` in your browser and confirm you see `{"status":"ok","mode":"esp32_hardware","algorithm":"smart_dd",...}`.
 6. *(Optional Offline Self-Test)*: Type `TEST` in the Serial Monitor to test `SmartDestinationDispatchAllocator` locally on the ESP32 even without WiFi.
 

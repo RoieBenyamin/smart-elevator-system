@@ -350,8 +350,8 @@ classDiagram
 5. **ESP32 C++ Firmware (`firmware/`)**:
    - `include/models.h`: Compact fixed-capacity C++ structs (`ElevatorSpec`, `ShadowElevator`, `RequestMsg`, `ResponseMsg`, `ElevatorStateMsg`) tailored for ESP32 SRAM.
    - `include/kinematics.h`: Inline `float travelTime(float distance_floors, float max_speed, float acceleration)` matching Python's exact trapezoidal/triangular formula.
-   - `include/smart_dd.h` & `src/smart_dd.cpp`: `SmartDestinationDispatchAllocator` implementing the identical marginal-cost directional insertion algorithm in C++ using reusable DRAM scratch buffers (avoiding stack overflow on ESP32 `loopTask`).
-   - `src/main.cpp`: WiFi connection, Serial IP reporting, and `WebServer` routes (`GET /health`, `POST /init`, `POST /allocate`, `POST /state`) using `ArduinoJson` with strict contract input validation.
+   - `include/smart_dd.h` & `src/smart_dd.cpp`: `SmartDestinationDispatchAllocator` implementing the identical marginal-cost directional insertion algorithm in C++; allocated once on the heap during `setup()` with reusable scratch buffers (avoiding both `dram0_0_seg` static `.bss` overflow and Arduino `loopTask` stack overflow, with zero per-request heap fragmentation).
+   - `src/main.cpp`: WiFi connection, Serial IP & live `[ESP32] INIT` / `[ESP32] ALLOC ... (X us)` telemetry via `micros()`, and `WebServer` routes (`GET /health`, `POST /init`, `POST /allocate`, `POST /state`) using `ArduinoJson` with strict contract input validation.
 
 ---
 

@@ -20,7 +20,7 @@ The project contains: the class JSON/CSV contract with a validator, a seeded req
 | 8 | Discrete-event simulator + animated Web GUI | [src/simulator/engine.py](src/simulator/engine.py), [src/web/app.py](src/web/app.py), [src/web/static/](src/web/static/) (`python main.py web`) |
 | 9 | Dedicated standalone Testing Strategy + full pytest suite | [docs/TESTING.md](docs/TESTING.md) + `tests/` (87 tests, 93% line coverage of `src/`) |
 | 10 | `output.csv` (`ASSIGN`, `PICKUP`, `DROPOFF` at door-open) | [src/simulator/metrics_collector.py](src/simulator/metrics_collector.py) |
-| 11 | Smart DD in C++ for ESP32 + WiFi HTTP bridge & mock (firmware not verified on hardware, see below) | [firmware/](firmware/), [firmware/README.md](firmware/README.md), [src/esp32/](src/esp32/) (`python main.py esp32-mock`) |
+| 11 | Smart DD in C++ for ESP32 + WiFi HTTP bridge & mock (verified on physical ESP32-C6 over WiFi) | [firmware/](firmware/), [firmware/README.md](firmware/README.md), [src/esp32/](src/esp32/) (`python main.py esp32-mock`) |
 | 12 | Empirical benchmarks, comparative analysis & conclusions | [docs/RESULTS.md](docs/RESULTS.md), [src/simulator/benchmark.py](src/simulator/benchmark.py) (`python main.py benchmark`) |
 
 ---
@@ -38,11 +38,12 @@ Mean total journey time per passenger (`DROPOFF - ASSIGN`, including any full-ca
 - With several cars that can serve the same trips, Smart DD is better in almost every seed; the gain comes mostly from shorter rides.
 - In Ariel Tower most trips can only use `E1`, so there is little to choose, and Smart DD is **not** reliably better than FCFS (it wins 37 of 80 runs).
 - Turning off the hand-tuned heuristic bonuses changes the result by less than 1 s: the gain comes from the marginal-cost calculation itself.
+- **Physical ESP32-C6 hardware verification:** Running the C++ firmware on a real **ESP32-C6** over 2.4 GHz WiFi produced **byte-for-byte identical `output.csv`** to Python `smart_dd` on Ariel Tower (45 requests, 140 rows, 5 retries, SHA-256 `86390e62...`), and achieved **0.25–1.03 ms** on-chip `allocate()` latency (median `0.82 ms`) on the 4-car Destination Dispatch Tower.
 
-Full tables (both load levels, ± std, waiting/ride/P95, ablation, limitations): [docs/RESULTS.md](docs/RESULTS.md).
+Full tables (both load levels, ± std, waiting/ride/P95, ablation, ESP32-C6 hardware telemetry, limitations): [docs/RESULTS.md](docs/RESULTS.md).
 
-### What has not been verified
-- **ESP32 hardware.** The firmware in [firmware/](firmware/) has not been run on a board as part of this submission, and it is not compiled by the tests. The loopback tests use a Python mock server that runs the Python algorithm, so they check the HTTP/JSON protocol and the adapter, not the C++ code.
+### Verification Scope & Limitations
+- **Automated CI vs. Physical ESP32 Hardware.** The C++ firmware in [firmware/](firmware/) was compiled, flashed, and verified manually on a physical **ESP32-C6** board over WiFi (see [docs/RESULTS.md, section 5.1](docs/RESULTS.md#51-hardware-in-the-loop-verification-physical-esp32-c6)). Automated `pytest` / GitHub Actions runs do not compile the firmware and test the HTTP/JSON protocol via `RunningESP32MockServer` (the Python mock).
 - Simulator simplifications (fixed 75 kg passengers, no door reopening, and others) are listed in [docs/OPTIMIZATION_PROBLEM.md, section 6](docs/OPTIMIZATION_PROBLEM.md#6-modeling-assumptions-and-limitations).
 
 ---

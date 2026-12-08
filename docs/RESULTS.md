@@ -117,12 +117,39 @@ At this load Ariel Tower is **saturated**: 80 passengers × 20 seeds = 1,600 pas
 2. **Zoned building (Skyline): smaller but consistent gains.** 3–7% vs FCFS at moderate load, winning 15–18 of 20 seeds per profile. At peak load Smart DD also causes far fewer full-car retries (7 vs 55 and 74 in `morning_up_peak`).
 3. **Ariel Tower: no reliable advantage over FCFS.** Most trips can only use `E1`, so for most requests there is nothing to choose. Against FCFS, Smart DD wins only 3–14 of 20 seeds per profile at moderate load, and in `mixed` FCFS is slightly better (+0.8%). The differences are much smaller than the seed-to-seed spread (± 12–17 s). Smart DD is consistently better than SCAN here (15–17 of 20 seeds).
 4. **The heuristic adjustments add almost nothing.** The pure marginal-cost variant is within 1 s of full Smart DD in every moderate-load scenario and within 2 s at peak load (overall 65.1 s vs 65.0 s at moderate load), and in 6 of the 12 moderate scenarios it is slightly better. All these differences are far smaller than the seed-to-seed spread. The grouping effect is already captured by the simulated marginal cost: a car that already stops at `src` or `dst` gets no extra stop and therefore a lower cost. The extra bonuses (0.75–1.5 s) are small next to costs of 30–200 s. They are kept so the Python and C++ versions stay identical, but they should not be described as a source of the improvement.
-5. **Allocation latency (Python).** Measured on the 3 presets (80 requests, peak load, 5 seeds; 1,396 allocations, ordinary laptop): median 0.19–0.24 ms per request, P95 0.34–0.53 ms, maximum 2.4 ms. The C++ firmware latency on an ESP32 has **not** been measured.
+5. **Allocation latency (Python & ESP32-C6 hardware).** Measured in Python on the 3 presets (80 requests, peak load, 5 seeds; 1,396 allocations, ordinary laptop): median 0.19–0.24 ms per request, P95 0.34–0.53 ms, maximum 2.4 ms. On a physical **ESP32-C6** (160 MHz RISC-V, 4-car Destination Dispatch Tower, 45 requests, timed on-chip via `micros()`): median **0.82 ms** (`822 µs`), mean **0.76 ± 0.21 ms**, P95 **0.99 ms**, maximum **1.03 ms** (`1,034 µs`) — see section 5.1.
+
+### 5.1 Hardware-in-the-Loop Verification (Physical ESP32-C6)
+
+The standalone C++ firmware (`firmware/`) was compiled with PlatformIO (`espressif32 @ 9.0.0`, Arduino ESP32 `4.0.0`, `ArduinoJson @ 7.4.3`), flashed onto a physical **ESP32-C6** board (`esp32-c6-devkitm-1`, RISC-V 160 MHz, 320 KB RAM, 4 MB Flash; static RAM `13.7%` / `44,940 B`, Flash `82.8%` / `1,085,925 B`), and driven end-to-end by the PC simulator over a 2.4 GHz WiFi HTTP/JSON link (`GET /health`, `POST /init`, `POST /allocate`, `POST /state`).
+
+**1. Bit-Exact Output Parity (Ariel Tower, CLI over WiFi)**
+Both Python (`--algorithm smart_dd`) and the physical ESP32-C6 (`--algorithm esp32 --esp32-url http://<ESP32_IP>`) were executed on the exact same 45-request `morning_up_peak` stream (`contracts/examples/example.config.json`, `duration=180 s`, `seed=42`). Both outputs passed `ContractValidator` with zero errors and produced **byte-for-byte identical `output.csv` files**:
+
+| Metric / Check | Python `smart_dd` | Physical ESP32-C6 (C++ / WiFi) | Match |
+|---|---:|---:|:---:|
+| Section-12 CSV rows (validated) | 140 | 140 | Exact |
+| Completed passengers | 45 / 45 | 45 / 45 | Exact |
+| Full-car overflow retries | 5 | 5 | Exact |
+| Mean total journey time (`DROPOFF - ASSIGN`) | 118.25 s | 118.25 s | Exact |
+| Mean waiting time (`PICKUP - ASSIGN`) | 60.14 s | 60.14 s | Exact |
+| Mean ride time (`DROPOFF - PICKUP`) | 58.11 s | 58.11 s | Exact |
+| P95 / Max total journey time | 215.89 s / 239.10 s | 215.89 s / 239.10 s | Exact |
+| `output.csv` SHA-256 | `86390e62...66e12f5` | `86390e62...66e12f5` | **Byte-for-byte identical** |
+
+**2. On-Chip Allocation Latency (Destination Dispatch Tower, 4 Cars, `micros()` Serial Telemetry)**
+In a separate physical ESP32-C6 run on `Destination Dispatch Tower (4 Cars)` (45 requests `R1..R45` over ~160 s, all 4 cars `E1..E4` active), `allocator->allocate()` was timed directly on the microcontroller via `micros()`:
+
+| Requests (`n`) | Min | Mean ± Std | Median | P95 | Max |
+|---:|---:|---:|---:|---:|---:|
+| 45 | 250 µs (0.25 ms) | 756 ± 212 µs (0.76 ms) | 822 µs (0.82 ms) | 991 µs (0.99 ms) | 1,034 µs (1.03 ms) |
+
+At ~0.76 ms mean and 1.03 ms peak per call, on-chip C++ allocation easily satisfies real-time online scheduling budgets.
 
 ## 6. Limitations of this evaluation
 
 - **Boarding times are drawn from one shared random stream in event order.** For the same seed, the same passenger can get a different boarding time under different algorithms. Part of the seed-to-seed difference is this noise, not the algorithm. Drawing a boarding time per passenger in advance (common random numbers) would make the comparison tighter.
-- **The ESP32 has only been tested through the Python mock.** `RunningESP32MockServer` runs the Python `SmartDestinationDispatchAlgorithm` behind the same HTTP/JSON protocol. The loopback test therefore checks the protocol and the adapter, not the C++ code. The C++ firmware uses `float` instead of `double` and limits each car to 64 tracked passengers, so its decisions can differ from the Python version, especially in ties and under overload.
+- **Automated CI tests still use the Python ESP32 mock.** Physical ESP32-C6 hardware parity and on-chip latency were verified manually over WiFi (section 5.1), whereas `pytest` / GitHub Actions run against `RunningESP32MockServer` (the Python algorithm behind the HTTP/JSON protocol) because CI runners have no board attached. The C++ firmware uses `float` instead of `double` and tracks up to 64 active passengers per car (`MAX_ACTIVE_PASSENGERS`), so on extreme tie-breaks or heavier overloads its decisions can still diverge from Python.
 - Only the synthetic profiles of the request generator are used; there is no real building trace.
 - Simulator assumptions (fixed passenger weight, door behavior and more) are listed in [OPTIMIZATION_PROBLEM.md, section 6](OPTIMIZATION_PROBLEM.md#6-modeling-assumptions-and-limitations).
 

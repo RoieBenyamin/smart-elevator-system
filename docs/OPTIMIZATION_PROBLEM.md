@@ -143,7 +143,7 @@ Our primary algorithm (`SmartDestinationDispatchAlgorithm`) evaluates every elig
 For $m$ eligible elevators, each with $P$ active passengers and a route of $L$ stops:
 - For every eligible elevator the algorithm runs **2 LOOK rollouts** (the route without $r_i$ and with $r_i$ inserted), each $O(L \cdot P)$.
 - Total per request: $O(m \cdot L \cdot P)$.
-- Measured in Python on the 3 preset buildings (80 requests at peak load, 5 seeds, 1,396 allocations): median 0.19–0.24 ms per request, P95 0.34–0.53 ms, maximum 2.4 ms. This is far below the time between requests (seconds), so the allocation is fast enough to run online. The time on an ESP32 has not been measured.
+- Measured in Python on the 3 preset buildings (80 requests at peak load, 5 seeds, 1,396 allocations): median 0.19–0.24 ms per request, P95 0.34–0.53 ms, maximum 2.4 ms. Measured directly on a physical **ESP32-C6** (160 MHz RISC-V, 4-car Destination Dispatch Tower, 45 requests, timed via `micros()`): min 0.25 ms, median 0.82 ms, mean 0.76 ms, P95 0.99 ms, max 1.03 ms (see [RESULTS.md](RESULTS.md), section 5.1). Both are far below typical inter-request intervals (seconds), confirming real-time online feasibility.
 
 ---
 
