@@ -20,9 +20,9 @@ constexpr uint32_t SERIAL_BAUD_RATE = 115200;
 constexpr uint32_t WIFI_CONNECT_RETRY_DELAY_MS = 500;
 constexpr uint16_t WIFI_MAX_CONNECT_ATTEMPTS = 40;
 
-// Fixed SRAM-safe bounds (zero dynamic heap fragmentation on ESP32)
+// Fixed SRAM-safe bounds (allocator heap-allocated once in setup(); zero per-request fragmentation)
 constexpr int MAX_ELEVATORS = 16;
-constexpr int MAX_FLOORS_PER_ELEVATOR = 128;
+constexpr int MAX_FLOORS_PER_ELEVATOR = 64;
 constexpr int MAX_QUEUE_STOPS = 64;
 constexpr int MAX_ACTIVE_PASSENGERS = 64;
 constexpr int MAX_ID_LENGTH = 32;

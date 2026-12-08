@@ -4,6 +4,8 @@
 #include <WiFi.h>
 #include <cmath>
 #include <cstring>
+#include <memory>
+#include <new>
 
 #include "config.h"
 #include "models.h"
@@ -12,7 +14,7 @@
 using namespace smart_elevator;
 
 static WebServer server(HTTP_SERVER_PORT);
-static SmartDestinationDispatchAllocator allocator;
+static SmartDestinationDispatchAllocator* allocator = nullptr;
 
 static void sendJsonResponse(int status_code, const JsonDocument& doc) {
   String out;
@@ -25,12 +27,19 @@ static void handleHealth() {
   doc["status"] = "ok";
   doc["mode"] = "esp32_hardware";
   doc["algorithm"] = "smart_dd";
-  doc["initialized"] = allocator.isInitialized();
-  doc["elevators"] = allocator.elevatorCount();
+  doc["initialized"] = (allocator != nullptr && allocator->isInitialized());
+  doc["elevators"] = (allocator != nullptr ? allocator->elevatorCount() : 0);
   sendJsonResponse(200, doc);
 }
 
 static void handleInit() {
+  if (allocator == nullptr) {
+    JsonDocument err;
+    err["error"] = "Allocator unavailable (out of heap memory)";
+    sendJsonResponse(500, err);
+    return;
+  }
+
   if (!server.hasArg("plain")) {
     JsonDocument err;
     err["error"] = "Missing JSON body";
@@ -70,8 +79,16 @@ static void handleInit() {
     }
   }
 
-  // Stored in static DRAM (not loopTask stack) to prevent ESP32 stack overflow
-  static ElevatorSpec specs[MAX_ELEVATORS];
+  // Temporary RAII heap buffer sized to incoming elevators (avoids static .dram0.bss & stack overflow)
+  const int elev_count = static_cast<int>(elev_arr.size());
+  std::unique_ptr<ElevatorSpec[]> specs(
+      new (std::nothrow) ElevatorSpec[elev_count]());
+  if (!specs) {
+    JsonDocument err;
+    err["error"] = "Out of heap memory while parsing elevators";
+    sendJsonResponse(500, err);
+    return;
+  }
   int count = 0;
   for (JsonObject elev_obj : elev_arr) {
     ElevatorSpec& spec = specs[count];
@@ -172,12 +189,18 @@ static void handleInit() {
     count++;
   }
 
-  if (!allocator.initialize(specs, count, meta)) {
+  if (!allocator->initialize(specs.get(), count, meta)) {
     JsonDocument err;
     err["error"] = "Failed to initialize allocator";
     sendJsonResponse(422, err);
     return;
   }
+
+  const char* bname = building["name"].as<const char*>();
+  Serial.printf(
+      "[ESP32] INIT building='%s' elevators=%d\n",
+      bname != nullptr ? bname : "unknown",
+      count);
 
   JsonDocument resp;
   resp["status"] = "initialized";
@@ -186,7 +209,14 @@ static void handleInit() {
 }
 
 static void handleAllocate() {
-  if (!allocator.isInitialized()) {
+  if (allocator == nullptr) {
+    JsonDocument err;
+    err["error"] = "Allocator unavailable (out of heap memory)";
+    sendJsonResponse(500, err);
+    return;
+  }
+
+  if (!allocator->isInitialized()) {
     JsonDocument err;
     err["error"] = "ESP32 not initialized. Call POST /init first.";
     sendJsonResponse(400, err);
@@ -222,13 +252,24 @@ static void handleAllocate() {
     return;
   }
 
-  ResponseMsg result = allocator.allocate(req);
+  const unsigned long t0_us = micros();
+  ResponseMsg result = allocator->allocate(req);
+  const unsigned long dt_us = micros() - t0_us;
   if (!result.ok) {
     JsonDocument err;
     err["error"] = "No eligible elevator serves trip";
     sendJsonResponse(422, err);
     return;
   }
+
+  Serial.printf(
+      "[ESP32] ALLOC %s (F%d->F%d @ %.2fs) -> %s (%lu us)\n",
+      result.request_id,
+      req.src,
+      req.dst,
+      req.time_s,
+      result.elevator_id,
+      dt_us);
 
   // Exact CONTRACT.md Section 10 Response (zero extra keys)
   JsonDocument resp;
@@ -238,7 +279,14 @@ static void handleAllocate() {
 }
 
 static void handleState() {
-  if (!allocator.isInitialized()) {
+  if (allocator == nullptr) {
+    JsonDocument err;
+    err["error"] = "Allocator unavailable (out of heap memory)";
+    sendJsonResponse(500, err);
+    return;
+  }
+
+  if (!allocator->isInitialized()) {
     JsonDocument err;
     err["error"] = "ESP32 not initialized. Call POST /init first.";
     sendJsonResponse(400, err);
@@ -289,7 +337,7 @@ static void handleState() {
     msg.load_kg = doc["load_kg"].as<float>();
   }
 
-  if (!allocator.updateState(msg)) {
+  if (!allocator->updateState(msg)) {
     JsonDocument err;
     err["error"] = "Unknown elevator_id in ElevatorState";
     sendJsonResponse(422, err);
@@ -326,9 +374,9 @@ static void runSerialSelfTest() {
   meta.lobby_floor = 0;
   meta.is_office = true;
 
-  // Allocate temporarily on heap (and free immediately) to avoid wasting ~73 KB static .bss DRAM
+  // Allocate temporarily on heap (and free immediately) to avoid wasting ~55 KB static .bss DRAM
   SmartDestinationDispatchAllocator* test_alloc =
-      new SmartDestinationDispatchAllocator();
+      new (std::nothrow) SmartDestinationDispatchAllocator();
   if (test_alloc == nullptr) {
     Serial.println("[SELF-TEST] Out of heap memory.");
     return;
@@ -355,6 +403,11 @@ void setup() {
   Serial.setTimeout(50);
   delay(200);
   Serial.println("\n=== Smart Elevator ESP32 Allocator (Smart DD) ===");
+
+  allocator = new (std::nothrow) SmartDestinationDispatchAllocator();
+  if (allocator == nullptr) {
+    Serial.println("[ERROR] Failed to allocate SmartDestinationDispatchAllocator on heap!");
+  }
 
   WiFi.mode(WIFI_STA);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);

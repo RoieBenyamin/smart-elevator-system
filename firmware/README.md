@@ -4,7 +4,7 @@ This folder contains the standalone C++ implementation of **`SmartDestinationDis
 
 > **Verification status.** The firmware is not compiled or run by the automated tests, and the loopback tests use a Python mock server that runs the Python algorithm. The C++ allocator has not been verified against the Python implementation. Known differences: it uses `float` instead of `double` (ties and long simulations can round differently), it tracks at most 64 active passengers per car (`MAX_ACTIVE_PASSENGERS`, extra passengers are silently not tracked), and it does not reject JSON messages with keys outside the contract (the PC side validates every message before sending).
 
-All large buffers (`ElevatorSpec`, `ShadowElevator`, rollout scratchpads) live in static DRAM rather than on the Arduino `loopTask` stack, and the stack size is raised to 16 KB (`-DARDUINO_LOOP_STACK_SIZE=16384`) to reduce the risk of a stack overflow.
+To avoid ESP32 `dram0_0_seg` static `.bss` overflow and Arduino `loopTask` stack overflow, `SmartDestinationDispatchAllocator` (holding `ShadowElevator` state and rollout scratchpads) is allocated **once on the heap during `setup()`** with zero per-request heap allocation/fragmentation, `handleInit()` uses a short-lived RAII heap buffer (`std::unique_ptr`) for parsing incoming `ElevatorSpec` entries, and the `loopTask` stack size is raised to 16 KB (`-DARDUINO_LOOP_STACK_SIZE=16384`).
 
 ---
 
