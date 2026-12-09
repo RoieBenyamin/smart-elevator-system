@@ -424,11 +424,84 @@ static void handleState() {
       msg.floor,
       msg.time_s,
       msg.queue_count,
-      msg.has_persons ? msg.persons : -1);
+      msg.has_persons ? msg.persons : UNKNOWN_PERSONS_SENTINEL);
 
   JsonDocument resp;
   resp["status"] = "updated";
   sendJsonResponse(HTTP_STATUS_OK, resp);
+}
+
+static unsigned long last_wifi_retry_ms = 0;
+static bool was_wifi_connected = false;
+
+static bool connectToWiFi(bool verbose_scan) {
+  WiFi.persistent(false);
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  WiFi.setSleep(false);
+  WiFi.disconnect(false);
+  delay(WIFI_DISCONNECT_SETTLE_DELAY_MS);
+  WiFi.setTxPower(WIFI_TX_POWER_LEVEL);
+
+  if (verbose_scan) {
+    Serial.printf(
+        "[WIFI] Compiled SSID: '%s' (password length: %u)\n",
+        WIFI_SSID,
+        static_cast<unsigned>(std::strlen(WIFI_PASSWORD)));
+    Serial.println("[WIFI] Scanning 2.4GHz networks...");
+    Serial.flush();
+    int found = WiFi.scanNetworks();
+    Serial.printf("[WIFI] Scan found %d networks:\n", found);
+    for (int i = 0; i < found; ++i) {
+      Serial.printf(
+          "  - '%s' (RSSI %d, ch %d, enc %d)\n",
+          WiFi.SSID(i).c_str(),
+          static_cast<int>(WiFi.RSSI(i)),
+          static_cast<int>(WiFi.channel(i)),
+          static_cast<int>(WiFi.encryptionType(i)));
+    }
+    WiFi.scanDelete();
+    Serial.flush();
+  }
+
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  WiFi.setTxPower(WIFI_TX_POWER_LEVEL);
+  Serial.printf("[WIFI] Connecting to '%s'", WIFI_SSID);
+
+  uint16_t attempts = 0;
+  while (WiFi.status() != WL_CONNECTED && attempts < WIFI_MAX_CONNECT_ATTEMPTS) {
+    delay(WIFI_CONNECT_RETRY_DELAY_MS);
+    Serial.print(".");
+    attempts++;
+  }
+  Serial.println();
+
+  if (WiFi.status() == WL_CONNECTED) {
+    was_wifi_connected = true;
+    Serial.print("WiFi Connected! ESP32-S3 Base URL: http://");
+    Serial.println(WiFi.localIP());
+    Serial.flush();
+    return true;
+  }
+
+  was_wifi_connected = false;
+  Serial.printf(
+      "[WIFI] Attempt failed (status=%d).\n",
+      static_cast<int>(WiFi.status()));
+  Serial.flush();
+  return false;
+}
+
+static void printWiFiStatus() {
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.print("[WIFI] Connected. ESP32-S3 Base URL: http://");
+    Serial.println(WiFi.localIP());
+  } else {
+    Serial.printf(
+        "[WIFI] Not connected yet (status=%d). Background retry is active.\n",
+        static_cast<int>(WiFi.status()));
+  }
+  Serial.flush();
 }
 
 /**
@@ -436,24 +509,24 @@ static void handleState() {
  */
 static void runSerialSelfTest() {
   Serial.println("[SELF-TEST] Running onboard SmartDestinationDispatch test...");
-  ElevatorSpec specs[2];
+  ElevatorSpec specs[SELF_TEST_ELEVATOR_COUNT];
   specs[0] = ElevatorSpec{};
   std::strncpy(specs[0].id, "E1", MAX_ID_LENGTH - 1);
   specs[0].is_range = true;
-  specs[0].min_floor = -2;
-  specs[0].max_floor = 20;
-  specs[0].initial_floor = 0;
+  specs[0].min_floor = SELF_TEST_E1_MIN_FLOOR;
+  specs[0].max_floor = SELF_TEST_E1_MAX_FLOOR;
+  specs[0].initial_floor = SELF_TEST_LOBBY_FLOOR;
 
   specs[1] = ElevatorSpec{};
   std::strncpy(specs[1].id, "E2", MAX_ID_LENGTH - 1);
   specs[1].is_range = true;
-  specs[1].min_floor = 0;
-  specs[1].max_floor = 20;
-  specs[1].initial_floor = 10;
+  specs[1].min_floor = SELF_TEST_E2_MIN_FLOOR;
+  specs[1].max_floor = SELF_TEST_E2_MAX_FLOOR;
+  specs[1].initial_floor = SELF_TEST_E2_INITIAL_FLOOR;
 
   BuildingMetaSpec meta{};
   meta.has_lobby_floor = true;
-  meta.lobby_floor = 0;
+  meta.lobby_floor = SELF_TEST_LOBBY_FLOOR;
   meta.is_office = true;
 
   // Allocate temporarily on heap (and free immediately) to avoid ~68 KB static .bss DRAM
@@ -463,13 +536,13 @@ static void runSerialSelfTest() {
     Serial.println("[SELF-TEST] Out of heap memory.");
     return;
   }
-  test_alloc->initialize(specs, 2, meta);
+  test_alloc->initialize(specs, SELF_TEST_ELEVATOR_COUNT, meta);
 
   RequestMsg req{};
   std::strncpy(req.request_id, "SELF_R1", MAX_ID_LENGTH - 1);
-  req.time_s = 1.0f;
-  req.src = 0;
-  req.dst = 7;
+  req.time_s = SELF_TEST_REQUEST_TIME_S;
+  req.src = SELF_TEST_REQUEST_SRC;
+  req.dst = SELF_TEST_REQUEST_DST;
 
   ResponseMsg r = test_alloc->allocate(req);
   Serial.printf(
@@ -492,25 +565,20 @@ void setup() {
         "[ERROR] Failed to allocate SmartDestinationDispatchAllocator on heap!");
   }
 
-  WiFi.mode(WIFI_STA);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-  Serial.printf("Connecting to WiFi '%s'", WIFI_SSID);
-
-  uint16_t attempts = 0;
-  while (WiFi.status() != WL_CONNECTED && attempts < WIFI_MAX_CONNECT_ATTEMPTS) {
-    delay(WIFI_CONNECT_RETRY_DELAY_MS);
-    Serial.print(".");
-    attempts++;
+  for (uint8_t round = 1; round <= WIFI_BOOT_MAX_ROUNDS; ++round) {
+    Serial.printf(
+        "[WIFI] Auto-connect attempt %u/%u...\n", round, WIFI_BOOT_MAX_ROUNDS);
+    if (connectToWiFi(false)) {
+      break;
+    }
+    delay(WIFI_BOOT_ROUND_DELAY_MS);
   }
-  Serial.println();
-
-  if (WiFi.status() == WL_CONNECTED) {
-    Serial.print("WiFi Connected! ESP32-S3 Base URL: http://");
-    Serial.println(WiFi.localIP());
-  } else {
-    Serial.println(
-        "WiFi connection timed out. Type TEST in Serial Monitor for offline self-test.");
+  if (WiFi.status() != WL_CONNECTED) {
+    Serial.printf(
+        "[WIFI] Still offline; retrying automatically every %lus. Commands: IP, WIFI, TEST.\n",
+        static_cast<unsigned long>(WIFI_AUTO_RETRY_INTERVAL_MS / MS_PER_SECOND));
   }
+  last_wifi_retry_ms = millis();
 
   server.on("/health", HTTP_GET, handleHealth);
   server.on("/init", HTTP_POST, handleInit);
@@ -518,17 +586,48 @@ void setup() {
   server.on("/state", HTTP_POST, handleState);
   server.onNotFound(handleNotFound);
   server.begin();
-  Serial.println("HTTP REST server listening on port 80.");
+  Serial.printf(
+      "HTTP REST server listening on port %u.\n",
+      static_cast<unsigned>(HTTP_SERVER_PORT));
+  Serial.println("Ready. Commands: IP | WIFI | TEST");
+  Serial.flush();
 }
 
 void loop() {
   server.handleClient();
+
+  if (WiFi.status() == WL_CONNECTED) {
+    if (!was_wifi_connected) {
+      was_wifi_connected = true;
+      Serial.print("[WIFI] Connected! ESP32-S3 Base URL: http://");
+      Serial.println(WiFi.localIP());
+      Serial.flush();
+    }
+  } else {
+    if (was_wifi_connected) {
+      was_wifi_connected = false;
+      Serial.println("[WIFI] Connection lost. Retrying automatically...");
+      Serial.flush();
+    }
+    if (millis() - last_wifi_retry_ms >= WIFI_AUTO_RETRY_INTERVAL_MS) {
+      last_wifi_retry_ms = millis();
+      Serial.printf("[WIFI] Background reconnect to '%s'...\n", WIFI_SSID);
+      WiFi.disconnect(false);
+      WiFi.setTxPower(WIFI_TX_POWER_LEVEL);
+      WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+      WiFi.setTxPower(WIFI_TX_POWER_LEVEL);
+    }
+  }
 
   if (Serial.available()) {
     String cmd = Serial.readStringUntil('\n');
     cmd.trim();
     if (cmd.equalsIgnoreCase("TEST")) {
       runSerialSelfTest();
+    } else if (cmd.equalsIgnoreCase("WIFI")) {
+      connectToWiFi(true);
+    } else if (cmd.equalsIgnoreCase("IP")) {
+      printWiFiStatus();
     }
   }
 }

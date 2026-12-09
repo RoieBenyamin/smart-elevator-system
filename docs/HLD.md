@@ -90,7 +90,7 @@ flowchart LR
 | **Physics Kinematics** | `src/physics/` | Computes exact travel durations (trapezoidal vs. triangular), minimum braking distances for mid-flight stops, and continuous position/velocity interpolation at any timestamp `t`. |
 | **Discrete-Event & Live Simulator** | `src/simulator/` | Advances simulation clock via an event priority queue (`REQUEST_ARRIVAL`, `ELEVATOR_ARRIVAL`, `DOOR_OPENED`, `DWELL_COMPLETE`, `DOOR_CLOSED`) either in batch (`run()`) or incrementally in live real time (`initialize_live`, `step_until`, `inject_request`, `get_live_snapshot`), enforces capacity/weight with Section-9 retries, emits `ElevatorState` updates, records `output.csv`, and computes KPIs. |
 | **Allocation Algorithms** | `src/algorithms/` | Implements `AllocationAlgorithm` ABC with `FCFSAlgorithm`, `SCANAlgorithm`, and `SmartDestinationDispatchAlgorithm` (Minimum Marginal Cost Insertion + `BuildingMetadata` idle awareness). |
-| **ESP32-S3 Bridge & Firmware** | `src/esp32/`, `firmware/` | Bridges the PC simulator to an **ESP32-S3** (`esp32-s3-devkitc-1`, with `esp32dev` fallback) over WiFi HTTP/JSON using exact `CONTRACT.md` payloads; includes standalone C++ `SmartDestinationDispatchAllocator` on-chip (with RTT tracking) and a local Python loopback mock server for hardware-free E2E testing. |
+| **ESP32-S3 Bridge & Firmware** | `src/esp32/`, `firmware/` | Bridges the PC simulator to an **ESP32-S3** (`esp32-s3-devkitc-1`, 4 MB `dio` Flash, Native USB CDC, resilient Wi-Fi auto-reconnect + `8.5 dBm` TX power, interactive `IP`/`WIFI`/`TEST` Serial commands, with `esp32dev` fallback) over WiFi HTTP/JSON using exact `CONTRACT.md` payloads; includes standalone C++ `SmartDestinationDispatchAllocator` on-chip (with RTT tracking) and a local Python loopback mock server for hardware-free E2E testing. |
 | **Live WebSocket Web GUI** | `src/web/` | FastAPI server + bidirectional WebSockets (`/ws/simulate`, `/ws/race`) + Carbon Graphite HTML5 Canvas SPA providing true live real-time car motion (`1x–20x`), `Pause/Resume/Stop`, mid-run **Live Call Injection**, sliding doors, passenger badges, live KPIs, ESP32-S3 RTT badge, `output.csv` download, and lockstep 3-way **Live Algorithm Race**. |
 | **CLI & Benchmarks** | `main.py`, `docs/RESULTS.md` | Unified command-line entry point for generating traffic, simulating single runs, launching the Web GUI, running the ESP32 mock server, and executing multi-seed benchmark suites. |
 
@@ -158,7 +158,7 @@ flowchart LR
         EP4["POST /state (ElevatorState)"]
     end
 
-    subgraph MCU["ESP32-S3 Microcontroller (esp32-s3-devkitc-1, C++)"]
+    subgraph MCU["ESP32-S3 Microcontroller (4MB DIO Flash, Native USB, C++)"]
         SRV["WebServer (Port 80 + Live Serial Logs)"]
         DD["SmartDestinationDispatchAllocator"]
         STATE["Heap-Allocated Shadow Elevators (RAM)"]

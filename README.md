@@ -2,7 +2,7 @@
 
 End-to-End Smart Elevator Allocation System built for **Introduction to Software Engineering (OOP/OOD — Assignment 3, Ariel University)** by **Ilay** and **Roie**.
 
-The project delivers the complete engineering lifecycle: Software Requirements Specification ([docs/SRS.md](docs/SRS.md)) with Use-Case Diagram, formal online optimization formulation, High-Level and Low-Level Design, strict class JSON/CSV contract validation, a deterministic seeded traffic generator, an exact linear-kinematics discrete-event simulator with incremental live stepping, pluggable online allocation algorithms (FCFS, SCAN, and Smart Destination Dispatch), a **true live real-time WebSocket Web GUI** (with mid-run Call Injection and 3-Way Live Algorithm Race), standalone C++ firmware for **ESP32-S3** over WiFi HTTP/JSON (plus local PC loopback mock), reproducible multi-seed benchmarks, and a **99-test** automated suite.
+The project delivers the complete engineering lifecycle: Software Requirements Specification ([docs/SRS.md](docs/SRS.md)) with Use-Case Diagram, formal online optimization formulation, High-Level and Low-Level Design, strict class JSON/CSV contract validation, a deterministic seeded traffic generator, an exact linear-kinematics discrete-event simulator with incremental live stepping, pluggable online allocation algorithms (FCFS, SCAN, and Smart Destination Dispatch), a **true live real-time WebSocket Web GUI** (with mid-run Call Injection and 3-Way Live Algorithm Race), standalone C++ firmware for **ESP32-S3** over WiFi HTTP/JSON (plus local PC loopback mock), reproducible multi-seed benchmarks, and a **100-test** automated suite.
 
 ---
 
@@ -18,7 +18,7 @@ The project delivers the complete engineering lifecycle: Software Requirements S
 | 6 | Class-agreed JSON simulation parameters & strict validation | [contracts/CONTRACT.md](contracts/CONTRACT.md), [elevator-contract.schema.json](contracts/elevator-contract.schema.json), [src/validation/contract_validator.py](src/validation/contract_validator.py) |
 | 7 | Time-based `requests.csv` & deterministic auto-generator | [src/generator/request_generator.py](src/generator/request_generator.py) (`python main.py generate`) |
 | 8 | Discrete-event live simulator + animated WebSocket GUI | [src/simulator/engine.py](src/simulator/engine.py), [src/web/live_session.py](src/web/live_session.py), [src/web/app.py](src/web/app.py), [src/web/static/](src/web/static/) (`python main.py web`) |
-| 9 | Dedicated standalone Testing Strategy + full pytest suite | [docs/TESTING.md](docs/TESTING.md) + `tests/` (**99 tests, 92% line coverage** of `src/`) |
+| 9 | Dedicated standalone Testing Strategy + full pytest suite | [docs/TESTING.md](docs/TESTING.md) + `tests/` (**100 tests, 92% line coverage** of `src/`) |
 | 10 | `output.csv` (`ASSIGN`, `PICKUP`, `DROPOFF` at door-open) | [src/simulator/metrics_collector.py](src/simulator/metrics_collector.py) |
 | 11 | Smart DD in C++ for **ESP32-S3** + live WiFi HTTP bridge & mock | [firmware/](firmware/), [firmware/README.md](firmware/README.md), [src/esp32/](src/esp32/) (`python main.py esp32-mock`) |
 | 12 | Empirical benchmarks, comparative analysis & conclusions | [docs/RESULTS.md](docs/RESULTS.md), [src/simulator/benchmark.py](src/simulator/benchmark.py) (`python main.py benchmark`) |
@@ -39,7 +39,7 @@ Mean total journey time per passenger (`DROPOFF - ASSIGN`, anchored to each pass
 - **Zoned high-rise:** Consistent gains (`-6.5%` moderate, `-5.1%` to `-10.9%` peak) while cutting peak `morning_up_peak` full-car retries from `60` (FCFS) / `69` (SCAN) down to `6`.
 - **Single-car bottleneck (Ariel Tower):** Most trips can only use `E1`; Smart DD still improves directional peaks (`-6.3%` morning, `-4.5%` evening) and cuts morning retries almost in half (`36` vs `70`), while `mixed` traffic stays within `0.5%` of FCFS.
 - **Ablation:** Disabling hand-tuned heuristics (`smart_dd_pure`) changes macro-averages by `<= 0.1 s` (`62.5 s` vs `62.4 s` moderate), proving the gain comes from the simulated marginal-cost LOOK rollout itself.
-- **ESP32-S3 firmware & live WiFi integration:** Compiled cleanly via PlatformIO for **`esp32s3`** (`esp32-s3-devkitc-1`: **RAM `14.6%`**, **Flash `28.9%`**, zero compiler warnings) and `esp32dev` fallback (`RAM: 15.4%`, `Flash: 76.3%`). Live WebSocket runs fire `POST /allocate` and `POST /state` strictly on the live simulation clock (surfacing live RTT in ms) so ESP32-S3 Serial Monitor logs match on-screen elevator motion in real time.
+- **ESP32-S3 firmware & live WiFi integration:** Compiled cleanly via PlatformIO for **`esp32s3`** (`esp32-s3-devkitc-1`, 4 MB `dio` Flash, Native USB CDC: **RAM `14.7%`**, **Flash `75.2%`**, zero compiler warnings) and `esp32dev` fallback (`RAM: 15.4%`, `Flash: 76.5%`). Live WebSocket runs fire `POST /allocate` and `POST /state` strictly on the live simulation clock (surfacing live RTT in ms) so ESP32-S3 Serial Monitor logs (`IP` / `WIFI` / `TEST` + live allocs) match on-screen elevator motion in real time.
 
 Full tables (moderate & peak loads, ± std, Wait/Ride/Median/P95/Max, ablation, ESP32-S3 build footprints, limitations): [docs/RESULTS.md](docs/RESULTS.md).
 
@@ -144,11 +144,11 @@ python main.py simulate --config contracts/examples/example.config.json --reques
 ```
 
 - **Connect via Live Web GUI**: With Terminal 1 running (or a physical ESP32-S3 on WiFi), launch the Web GUI (`python main.py web`), select **ESP32-S3 Remote (WiFi HTTP)**, enter `http://127.0.0.1:8081` (or `http://<ESP32_IP>`), and click **Start Live Simulation** to see live allocations, Call Injection, and real-time RTT in ms.
-- **Connect to Physical ESP32-S3 Hardware**: Copy `firmware/include/secrets.h.example` to gitignored `firmware/include/secrets.h`, flash `firmware/` onto your **ESP32-S3** (`pio run -e esp32s3 -t upload`), read its WiFi IP from the Serial Monitor (see [firmware/README.md](firmware/README.md)), and pass `--esp32-url http://<ESP32_IP>` in CLI or the Web GUI.
+- **Connect to Physical ESP32-S3 Hardware**: Copy `firmware/include/secrets.h.example` to gitignored `firmware/include/secrets.h`, flash `firmware/` onto your **ESP32-S3** (`pio run -e esp32s3 -t upload`), open `pio device monitor` (press `RST` or type `IP` / `WIFI` / `TEST`; see [firmware/README.md](firmware/README.md)), and pass `--esp32-url http://<ESP32_IP>` in CLI or the Web GUI.
 
 ### Option 4: Automated Test Suite
 
-Run the full test suite (**99 tests, 0 failures, 0 warnings**):
+Run the full test suite (**100 tests, 0 failures, 0 warnings**):
 ```bash
 python -m pytest -v
 ```
@@ -188,13 +188,13 @@ smart-elevator-system/
 │   ├── OPTIMIZATION_PROBLEM.md          # Formal online Destination Dispatch problem definition
 │   ├── HLD.md                           # High-Level Design & live WebSocket / ESP32-S3 architecture diagrams
 │   ├── LLD.md                           # Low-Level Design, class diagrams, live stepping API & car state machine
-│   ├── TESTING.md                       # Standalone Testing Strategy & 99-test traceability matrix
+│   ├── TESTING.md                       # Standalone Testing Strategy & 100-test traceability matrix
 │   └── RESULTS.md                       # 20-seed empirical benchmarks, ablation, ESP32-S3 footprints & conclusions
 ├── firmware/                            # ESP32-S3 (default) / ESP32 C++ PlatformIO & Arduino Smart DD firmware
-│   ├── platformio.ini                   # ESP32-S3 default build (esp32-s3-devkitc-1), esp32dev fallback & ArduinoJson
-│   ├── README.md                        # Safe secrets.h WiFi setup, UART vs USB port guide, flashing & REST API
+│   ├── platformio.ini                   # ESP32-S3 4MB DIO + Native USB default build, esp32dev fallback & ArduinoJson
+│   ├── README.md                        # Safe secrets.h WiFi setup, Native USB flashing, IP/WIFI/TEST & REST API
 │   ├── include/                         # config.h, secrets.h.example, models.h, kinematics.h, smart_dd.h
-│   └── src/                             # smart_dd.cpp, main.cpp (REST server + live Serial logs & self-test)
+│   └── src/                             # smart_dd.cpp, main.cpp (REST server, auto-reconnect WiFi, IP/WIFI/TEST)
 ├── src/
 │   ├── constants.py                     # Centralized UPPER_SNAKE_CASE constants (zero magic numbers)
 │   ├── models/                          # Domain dataclasses (building, events, floor_set, metrics, presets)
@@ -221,6 +221,6 @@ smart-elevator-system/
 - [docs/OPTIMIZATION_PROBLEM.md](docs/OPTIMIZATION_PROBLEM.md) — Formal online Destination Dispatch problem & kinematic dynamics
 - [docs/HLD.md](docs/HLD.md) — High-Level Design (Live WebSocket Simulator, Web GUI & ESP32-S3 WiFi architecture)
 - [docs/LLD.md](docs/LLD.md) — Low-Level Design (Class diagrams, live stepping API, WebSocket schemas & state machine)
-- [docs/TESTING.md](docs/TESTING.md) — Standalone Testing Strategy & 99-test traceability matrix
+- [docs/TESTING.md](docs/TESTING.md) — Standalone Testing Strategy & 100-test traceability matrix
 - [docs/RESULTS.md](docs/RESULTS.md) — Multi-seed empirical benchmarks, ESP32-S3 build footprints & conclusions
-- [firmware/README.md](firmware/README.md) — ESP32-S3 firmware setup (`secrets.h`), UART/USB flashing, REST API & troubleshooting
+- [firmware/README.md](firmware/README.md) — ESP32-S3 4MB/Native-USB firmware setup (`secrets.h`), flashing, `IP`/`WIFI`/`TEST`, REST API & troubleshooting

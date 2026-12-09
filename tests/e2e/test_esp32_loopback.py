@@ -153,11 +153,19 @@ def test_esp32_cpp_firmware_files_and_endpoints_present() -> None:
     )
     for route in ('"/health"', '"/init"', '"/allocate"', '"/state"'):
         assert route in main_cpp, f"Missing route {route} in firmware/src/main.cpp"
+    for cmd in ('"TEST"', '"WIFI"', '"IP"'):
+        assert cmd in main_cpp, f"Missing Serial command {cmd} in firmware/src/main.cpp"
     assert "ESP32-S3" in main_cpp
 
     pio_ini = (FIRMWARE_DIR / "platformio.ini").read_text(encoding=CSV_ENCODING)
     assert "default_envs = esp32s3" in pio_ini
     assert "esp32-s3-devkitc-1" in pio_ini
+    assert "board_upload.flash_size = 4MB" in pio_ini
+    assert "board_build.flash_mode = dio" in pio_ini
+    assert "monitor_rts = 0" in pio_ini
+    assert "monitor_dtr = 0" in pio_ini
+    assert "monitor_echo = yes" in pio_ini
+    assert "monitor_filters = send_on_enter" in pio_ini
     assert "esp32c6" not in pio_ini.lower()
 
     smart_dd_cpp = (FIRMWARE_DIR / "src" / "smart_dd.cpp").read_text(

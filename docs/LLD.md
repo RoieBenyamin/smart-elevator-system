@@ -383,7 +383,7 @@ classDiagram
         +float onboard_load_kg
         +bool departed_floor
         +list~ShadowPassenger~ active_passengers
-        +has_capacity_for(extra_persons: int, extra_weight_kg: float) bool
+        +has_capacity_for_additional(extra_persons: int, extra_weight_kg: float) bool
         +register_assignment(request: Request) None
         +sync_from_state(state: ElevatorState) None
     }
@@ -414,9 +414,9 @@ classDiagram
 
     class ESP32Protocol {
         +serialize_init(config: SimulationConfig) dict
-        +serialize_request(request: Request) dict
-        +serialize_elevator_state(state: ElevatorState) dict
-        +parse_response(payload: dict, request: Request, config: SimulationConfig, validator: ContractValidator) Response
+        +serialize_request(request: Request, config: SimulationConfig) dict
+        +serialize_state(state: ElevatorState, config: SimulationConfig) dict
+        +parse_response(data: dict, request: Request, config: SimulationConfig) Response
     }
 
     class ESP32TransportError {
@@ -476,12 +476,12 @@ classDiagram
    - `ESP32RemoteAlgorithm` supports context-manager lifecycle (`__enter__`/`__exit__`/`close()`), retries idempotent calls, never retries non-idempotent `POST /allocate`, and raises `ESP32TransportError` on transport/HTTP/schema/Rule #8 errors.
    - `RunningESP32MockServer` (backed by `_MockESP32StateHolder` in `create_esp32_mock_app`) runs a local HTTP server exercising the full serialization/deserialization path deterministically without hardware.
 5. **ESP32-S3 C++ Firmware (`firmware/`)**:
-   - `platformio.ini`: Defaults to `esp32s3` (`board = esp32-s3-devkitc-1`) with optional `esp32dev` fallback and documented native USB CDC flags.
-   - `include/config.h` & `include/secrets.h.example` (gitignored `secrets.h`): Hardware constants, `MAX_HTTP_BODY_BYTES = 16384`, `LOOP_TASK_STACK_BYTES = 16384`, and safe WiFi credential injection.
+   - `platformio.ini`: Defaults to `esp32s3` (`board = esp32-s3-devkitc-1`, `4MB` `dio` Flash, `default.csv` partitions, Native USB CDC `-DARDUINO_USB_MODE=1` / `-DARDUINO_USB_CDC_ON_BOOT=1`, `monitor_rts = 0` / `monitor_dtr = 0`, `monitor_echo = yes`, `monitor_eol = LF`, `monitor_filters = send_on_enter`) with optional `esp32dev` fallback.
+   - `include/config.h` & `include/secrets.h.example` (gitignored `secrets.h`): Hardware, Wi-Fi retry/boot-settle timing constants (`BOOT_SETTLE_DELAY_MS = 2000`, `WIFI_BOOT_MAX_ROUNDS = 3`, `WIFI_AUTO_RETRY_INTERVAL_MS = 10000`), `MAX_HTTP_BODY_BYTES = 16384`, `LOOP_TASK_STACK_BYTES = 16384`, and safe WiFi credential injection.
    - `include/models.h`: Compact fixed-capacity C++ structs (`ElevatorSpec`, `ShadowElevator` with `departed_floor`, `RequestMsg`, `ResponseMsg`, `ElevatorStateMsg`).
    - `include/kinematics.h`: Inline `float travelTime(float distance_floors, float max_speed, float acceleration)` matching Python's exact trapezoidal/triangular formula.
    - `include/smart_dd.h` & `src/smart_dd.cpp`: `SmartDestinationDispatchAllocator` mirroring Python's exact LOOK rollout, `departed_floor`, two-pass reconciliation, and `FLOAT_TOLERANCE` tie-breaking; allocated once on the heap in `setup()` (~68 KB) with zero per-request heap fragmentation.
-   - `src/main.cpp`: `SET_LOOP_TASK_STACK_SIZE(LOOP_TASK_STACK_BYTES)`, WiFi connection, live `[ESP32-S3] INIT`, `[ESP32-S3] ALLOC ... (X us)`, and `[ESP32-S3] STATE` Serial Monitor logs, offline `TEST` self-test, JSON 404 handler, and `WebServer` routes (`GET /health`, `POST /init`, `POST /allocate`, `POST /state`) with strict type/range/Rule #1–#7 validation.
+   - `src/main.cpp`: `SET_LOOP_TASK_STACK_SIZE(LOOP_TASK_STACK_BYTES)`, resilient Wi-Fi bring-up (`WIFI_POWER_8_5dBm`, 3 boot auto-connect rounds, non-blocking 10 s background reconnect), interactive Serial Monitor commands (`IP`, `WIFI`, `TEST`), live `[ESP32-S3] INIT`, `[ESP32-S3] ALLOC ... (X us)`, and `[ESP32-S3] STATE` Serial logs, JSON 404 handler, and `WebServer` routes (`GET /health`, `POST /init`, `POST /allocate`, `POST /state`) with strict type/range/Rule #1–#7 validation.
 
 ---
 

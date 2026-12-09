@@ -138,14 +138,14 @@ At peak load Ariel Tower is **saturated**: across 80 passengers × 20 seeds (1,6
 
 ### 5.1 Embedded Firmware & ESP32-S3 Hardware Integration
 
-The standalone C++ firmware ([firmware/](../firmware/)) mirrors Python `SmartDestinationDispatchAlgorithm` 1-to-1 (including exact trapezoidal/triangular kinematics, LOOK rollout, `departed_floor` tracking, two-pass shadow reconciliation, `secrets.h` isolation, and strict `/init` input validation) and targets **ESP32-S3** (`esp32-s3-devkitc-1`, dual-core Xtensa LX7 240 MHz, 320 KB RAM, 8 MB Flash) as the default PlatformIO environment (`default_envs = esp32s3`), with `esp32dev` retained as an optional fallback.
+The standalone C++ firmware ([firmware/](../firmware/)) mirrors Python `SmartDestinationDispatchAlgorithm` 1-to-1 (including exact trapezoidal/triangular kinematics, LOOK rollout, `departed_floor` tracking, two-pass shadow reconciliation, `secrets.h` isolation, resilient Wi-Fi auto-reconnect with `8.5 dBm` TX power, interactive `IP`/`WIFI`/`TEST` Serial commands, and strict `/init` input validation) and targets **ESP32-S3** (`esp32-s3-devkitc-1`, QFN56 rev v0.2, 240 MHz dual-core Xtensa LX7, 320 KB RAM, **4 MB `dio` Flash**, Native USB-Serial/JTAG) as the default PlatformIO environment (`default_envs = esp32s3`), with `esp32dev` retained as an optional fallback.
 
 **1. Verified PlatformIO Compilation Footprints (Zero Compiler Warnings)**
 
 | Target Environment | Board / MCU | Static RAM Usage | Flash Usage | Build Status |
 |---|---|---:|---:|:---:|
-| **`esp32s3`** *(default)* | `esp32-s3-devkitc-1` (240 MHz Xtensa LX7, 8 MB Flash) | **14.6%** (`47,808 / 327,680 B`) | **28.9%** (`967,360 / 3,342,336 B`) | `[SUCCESS]` (0 warnings) |
-| `esp32dev` *(fallback)* | `esp32dev` (240 MHz Xtensa, 4 MB Flash) | **15.4%** (`50,312 / 327,680 B`) | **76.3%** (`1,000,381 / 1,310,720 B`) | `[SUCCESS]` (0 warnings) |
+| **`esp32s3`** *(default)* | `esp32-s3-devkitc-1` (240 MHz Xtensa LX7, 4 MB `dio` Flash, Native USB) | **14.7%** (`48,288 / 327,680 B`) | **75.2%** (`985,176 / 1,310,720 B`) | `[SUCCESS]` (0 warnings) |
+| `esp32dev` *(fallback)* | `esp32dev` (240 MHz Xtensa, 4 MB Flash) | **15.4%** (`50,344 / 327,680 B`) | **76.5%** (`1,002,841 / 1,310,720 B`) | `[SUCCESS]` (0 warnings) |
 
 **2. End-to-End Live Protocol & Parity Verification**
 - **Automated Live HTTP/WebSocket Loopback (`pytest`):** `test_esp32_loopback_simulation_matches_in_process_smart_dd_bit_for_bit` and `test_live_websocket_race_and_esp32_mock_loopback` verify over live TCP HTTP + WebSockets that `ESP32RemoteAlgorithm` produces **byte-for-byte identical `output.csv`** to in-process `SmartDestinationDispatchAlgorithm`, fires `POST /allocate` and `POST /state` strictly in real time, and surfaces live `esp32_rtt_ms` telemetry.
@@ -160,7 +160,7 @@ The standalone C++ firmware ([firmware/](../firmware/)) mirrors Python `SmartDes
 
 ## 7. Conclusions
 
-The repository delivers all 12 assignment components plus full SRS documentation: the class JSON/CSV contract and validator, a seeded request generator, a discrete-event kinematic simulator with incremental live stepping, four allocation strategies behind one Strategy Pattern interface, a live WebSocket 60 FPS Web GUI with mid-run Call Injection and 3-way lockstep Race mode, a WiFi HTTP/JSON bridge with standalone C++ **ESP32-S3** firmware, and a **99-test automated suite (92% line coverage of `src/`)**.
+The repository delivers all 12 assignment components plus full SRS documentation: the class JSON/CSV contract and validator, a seeded request generator, a discrete-event kinematic simulator with incremental live stepping, four allocation strategies behind one Strategy Pattern interface, a live WebSocket 60 FPS Web GUI with mid-run Call Injection and 3-way lockstep Race mode, a WiFi HTTP/JSON bridge with standalone C++ **ESP32-S3** firmware, and a **100-test automated suite (92% line coverage of `src/`)**.
 
 For the assignment's primary objective—minimizing passenger total journey time (`DROPOFF - ASSIGN`)—Minimum Marginal Cost Destination Dispatch outperforms both FCFS and SCAN decisively whenever multiple cars can serve overlapping trips (`-12.0%` moderate / `-25.4%` peak on the 4-car tower, winning `158/160` seeds against FCFS and `159/160` against SCAN), improves zoned high-rises while slashing full-car retries, and remains competitive even on single-car-bottlenecked Ariel Tower.
 
