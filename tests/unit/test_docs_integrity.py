@@ -9,11 +9,22 @@ import pytest
 from src.constants import CSV_ENCODING, DOCS_DIR, PROJECT_ROOT
 
 REQUIRED_DESIGN_DOCS: Final[tuple[str, ...]] = (
+    "SRS.md",
     "OPTIMIZATION_PROBLEM.md",
     "HLD.md",
     "LLD.md",
     "TESTING.md",
     "RESULTS.md",
+)
+
+SRS_REQUIRED_TOKENS: Final[tuple[str, ...]] = (
+    "```mermaid",
+    "flowchart",
+    "FR-1",
+    "NFR-1",
+    "UC-1",
+    "ESP32 Controller",
+    "Use-Case",
 )
 
 OPTIMIZATION_REQUIRED_TOKENS: Final[tuple[str, ...]] = (
@@ -132,6 +143,7 @@ def test_design_docs_contain_required_sections_and_concepts() -> None:
         None: Raises AssertionError if any expected concept token is missing.
     """
     doc_expectations: tuple[tuple[str, tuple[str, ...]], ...] = (
+        ("SRS.md", SRS_REQUIRED_TOKENS),
         ("OPTIMIZATION_PROBLEM.md", OPTIMIZATION_REQUIRED_TOKENS),
         ("HLD.md", HLD_REQUIRED_TOKENS),
         ("LLD.md", LLD_REQUIRED_TOKENS),
@@ -158,7 +170,7 @@ def test_mermaid_blocks_use_supported_diagram_types() -> None:
     Output:
         None: Raises AssertionError if any Mermaid block is malformed.
     """
-    for filename in ("HLD.md", "LLD.md", "TESTING.md", "RESULTS.md"):
+    for filename in ("SRS.md", "HLD.md", "LLD.md", "TESTING.md", "RESULTS.md"):
         content: str = _read_doc(filename)
         blocks: list[str] = MERMAID_BLOCK_PATTERN.findall(content)
         assert len(blocks) >= MIN_MERMAID_BLOCKS_PER_DIAGRAM_DOC, (

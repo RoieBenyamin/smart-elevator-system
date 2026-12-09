@@ -32,6 +32,22 @@ def is_strict_number(value: Any) -> bool:
     )
 
 
+def require_strict_float(value: Any, field_name: str) -> float:
+    """
+    Convert a validated non-boolean finite number into a normalized float
+    (mapping negative zero -0.0 to 0.0).
+
+    Input:
+        value (Any): Raw numeric value from a parsed dictionary.
+        field_name (str): Field name for error diagnostics.
+    Output:
+        float: Normalized finite floating-point number.
+    """
+    if not is_strict_number(value):
+        raise ValueError(f"Field '{field_name}' must be a finite non-boolean number.")
+    return float(value) + ZERO_FLOAT
+
+
 @dataclass(frozen=True)
 class BoardingTimeConfig:
     """
@@ -87,9 +103,9 @@ class BoardingTimeConfig:
             BoardingTimeConfig: Parsed BoardingTimeConfig instance.
         """
         return cls(
-            mean=float(data["mean"]),
-            std=float(data["std"]),
-            min=float(data["min"]),
+            mean=require_strict_float(data["mean"], "boarding_time_s.mean"),
+            std=require_strict_float(data["std"], "boarding_time_s.std"),
+            min=require_strict_float(data["min"], "boarding_time_s.min"),
         )
 
     def to_dict(self) -> dict[str, float]:
@@ -204,12 +220,16 @@ class ElevatorConfig:
             id=data["id"],
             floors=FloorSet.from_raw(data["floors"]),
             initial_floor=data["initial_floor"],
-            max_weight_kg=float(data["max_weight_kg"]),
+            max_weight_kg=require_strict_float(data["max_weight_kg"], "max_weight_kg"),
             max_persons=data["max_persons"],
-            door_open_s=float(data["door_open_s"]),
-            door_close_s=float(data["door_close_s"]),
-            max_speed_floors_per_s=float(data["max_speed_floors_per_s"]),
-            acceleration_floors_per_s2=float(data["acceleration_floors_per_s2"]),
+            door_open_s=require_strict_float(data["door_open_s"], "door_open_s"),
+            door_close_s=require_strict_float(data["door_close_s"], "door_close_s"),
+            max_speed_floors_per_s=require_strict_float(
+                data["max_speed_floors_per_s"], "max_speed_floors_per_s"
+            ),
+            acceleration_floors_per_s2=require_strict_float(
+                data["acceleration_floors_per_s2"], "acceleration_floors_per_s2"
+            ),
             boarding_time_s=BoardingTimeConfig.from_dict(data["boarding_time_s"]),
         )
 

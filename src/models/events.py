@@ -9,8 +9,12 @@ from typing import Any, Optional
 from src.constants import (
     CSV_TIME_DECIMAL_PLACES,
     DIRECTION_DOWN,
-    DIRECTION_IDLE,
     DIRECTION_UP,
+    ELEVATOR_STATUS_BOARDING_ALIGHTING,
+    ELEVATOR_STATUS_DOOR_CLOSING,
+    ELEVATOR_STATUS_DOOR_OPENING,
+    ELEVATOR_STATUS_IDLE,
+    ELEVATOR_STATUS_MOVING,
     EVENT_ASSIGN,
     EVENT_DROPOFF,
     EVENT_PICKUP,
@@ -18,7 +22,7 @@ from src.constants import (
     ZERO_FLOAT,
     ZERO_INT,
 )
-from src.models.building import is_strict_number
+from src.models.building import is_strict_number, require_strict_float
 from src.models.floor_set import is_strict_int
 
 
@@ -47,11 +51,11 @@ class ElevatorStatus(str, Enum):
         ElevatorStatus: Enum member representing current elevator operational state.
     """
 
-    IDLE = "IDLE"
-    MOVING = "MOVING"
-    DOOR_OPENING = "DOOR_OPENING"
-    BOARDING_ALIGHTING = "BOARDING_ALIGHTING"
-    DOOR_CLOSING = "DOOR_CLOSING"
+    IDLE = ELEVATOR_STATUS_IDLE
+    MOVING = ELEVATOR_STATUS_MOVING
+    DOOR_OPENING = ELEVATOR_STATUS_DOOR_OPENING
+    BOARDING_ALIGHTING = ELEVATOR_STATUS_BOARDING_ALIGHTING
+    DOOR_CLOSING = ELEVATOR_STATUS_DOOR_CLOSING
 
 
 @dataclass(frozen=True)
@@ -102,11 +106,7 @@ class Request:
         Output:
             int: DIRECTION_UP (+1) if dst > src else DIRECTION_DOWN (-1).
         """
-        if self.dst > self.src:
-            return DIRECTION_UP
-        if self.dst < self.src:
-            return DIRECTION_DOWN
-        return DIRECTION_IDLE
+        return DIRECTION_UP if self.dst > self.src else DIRECTION_DOWN
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Request:
@@ -120,7 +120,7 @@ class Request:
         """
         return cls(
             request_id=data["request_id"],
-            time_s=float(data["time_s"]),
+            time_s=require_strict_float(data["time_s"], "time_s"),
             src=data["src"],
             dst=data["dst"],
         )
@@ -150,9 +150,10 @@ class Request:
         Output:
             tuple[str, str, int, int]: (request_id, formatted_time_s, src, dst).
         """
+        normalized_time = self.time_s + ZERO_FLOAT
         return (
             self.request_id,
-            f"{self.time_s:.{CSV_TIME_DECIMAL_PLACES}f}",
+            f"{normalized_time:.{CSV_TIME_DECIMAL_PLACES}f}",
             self.src,
             self.dst,
         )
@@ -283,11 +284,15 @@ class ElevatorState:
         load_raw = data.get("load_kg")
         return cls(
             elevator_id=data["elevator_id"],
-            time_s=float(data["time_s"]),
+            time_s=require_strict_float(data["time_s"], "time_s"),
             floor=data["floor"],
             queue=tuple(data["queue"]),
             persons=data.get("persons"),
-            load_kg=float(load_raw) if load_raw is not None else None,
+            load_kg=(
+                require_strict_float(load_raw, "load_kg")
+                if load_raw is not None
+                else None
+            ),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -379,7 +384,7 @@ class OutputRow:
         """
         return cls(
             request_id=data["request_id"],
-            time_s=float(data["time_s"]),
+            time_s=require_strict_float(data["time_s"], "time_s"),
             src=data["src"],
             dst=data["dst"],
             elevator_id=data["elevator_id"],
@@ -415,9 +420,10 @@ class OutputRow:
         Output:
             tuple[str, str, int, int, str, str, int]: Ordered CSV field values.
         """
+        normalized_time = self.time_s + ZERO_FLOAT
         return (
             self.request_id,
-            f"{self.time_s:.{CSV_TIME_DECIMAL_PLACES}f}",
+            f"{normalized_time:.{CSV_TIME_DECIMAL_PLACES}f}",
             self.src,
             self.dst,
             self.elevator_id,

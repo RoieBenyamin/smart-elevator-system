@@ -204,7 +204,7 @@ cython_debug/
 #   can be found at https://github.com/github/gitignore/blob/main/Global/VisualStudioCode.gitignore
 #   and can be added to the global gitignore or merged into this file. However, if you prefer, you
 #   could uncomment the following to ignore the entire vscode folder
-# .vscode/
+.vscode/
 # Temporary file for partial code execution
 tempCodeRunnerFile.py
 
@@ -222,10 +222,11 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-# PlatformIO / ESP32 Firmware build outputs
+# PlatformIO / ESP32 Firmware build outputs & local WiFi secrets
 firmware/.pio/
 .pio/
 firmware/.vscode/
+firmware/include/secrets.h
 
 # OS & editor artifacts
 .DS_Store

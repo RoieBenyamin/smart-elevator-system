@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from enum import IntEnum
 from typing import Any, Optional
 
-from src.constants import SINGLE_PERSON_STEP, ZERO_INT
+from src.constants import UNIT_STEP, ZERO_INT
 
 
 class SimEventType(IntEnum):
@@ -106,7 +106,7 @@ class EventQueue:
             version=version,
             payload=payload,
         )
-        self._next_seq += SINGLE_PERSON_STEP
+        self._next_seq += UNIT_STEP
         heapq.heappush(self._heap, event)
         return event
 

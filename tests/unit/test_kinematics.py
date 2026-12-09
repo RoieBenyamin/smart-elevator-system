@@ -150,3 +150,75 @@ def test_sample_motion_monotonicity_endpoints_and_integer_last_passed_floor() ->
             max_speed=V_MAX_E1,
             acceleration=ACCEL_E1,
         )
+
+
+@pytest.mark.unit
+def test_negative_basement_floors_and_finiteness_guards() -> None:
+    """
+    Verify kinematics sampling, integer last_passed_floor, and braking checks
+    across negative basement floors (-3..5), plus NaN/Inf and braking guards.
+
+    Input:
+        None.
+    Output:
+        None: Raises AssertionError if negative floor kinematics or guards fail.
+    """
+    basement_low: float = -3.0
+    basement_mid: float = -2.0
+    basement_high: float = -1.0
+    upper_five: float = 5.0
+    dist_up: float = upper_five - basement_mid
+    t_up = KinematicsEngine.travel_time(dist_up, V_MAX_E1, ACCEL_E1)
+
+    up_mid = KinematicsEngine.sample_motion(
+        basement_mid, upper_five, t_up * HALF, V_MAX_E1, ACCEL_E1
+    )
+    down_mid = KinematicsEngine.sample_motion(
+        upper_five, basement_mid, t_up * HALF, V_MAX_E1, ACCEL_E1
+    )
+    assert up_mid.position_floor == pytest.approx((basement_mid + upper_five) * HALF)
+    assert down_mid.position_floor == pytest.approx((basement_mid + upper_five) * HALF)
+    assert is_strict_int(up_mid.last_passed_floor)
+    assert is_strict_int(down_mid.last_passed_floor)
+    assert up_mid.last_passed_floor == math.floor(up_mid.position_floor)
+    assert down_mid.last_passed_floor == math.ceil(down_mid.position_floor)
+
+    # Pure basement leg (-3 -> -1)
+    t_base = KinematicsEngine.travel_time(
+        basement_high - basement_low, V_MAX_E1, ACCEL_E1
+    )
+    base_mid = KinematicsEngine.sample_motion(
+        basement_low, basement_high, t_base * HALF, V_MAX_E1, ACCEL_E1
+    )
+    assert base_mid.position_floor == pytest.approx(basement_mid)
+    assert base_mid.last_passed_floor == int(basement_mid)
+
+    # Directional braking check on negative floors
+    assert KinematicsEngine.can_stop_at_floor(
+        current_pos=basement_high,
+        target_floor=int(basement_low),
+        velocity=-V_MAX_E1,
+        acceleration=ACCEL_E1,
+    )
+    assert not KinematicsEngine.can_stop_at_floor(
+        current_pos=basement_high,
+        target_floor=int(upper_five),
+        velocity=-V_MAX_E1,
+        acceleration=ACCEL_E1,
+    )
+
+    # Finiteness and negative/zero-distance braking guards
+    with pytest.raises(ValueError):
+        KinematicsEngine.travel_time(float("nan"), V_MAX_E1, ACCEL_E1)
+    with pytest.raises(ValueError):
+        KinematicsEngine.travel_time(float("inf"), V_MAX_E1, ACCEL_E1)
+    with pytest.raises(ValueError):
+        KinematicsEngine.braking_distance(V_MAX_E1, float("nan"))
+    with pytest.raises(ValueError):
+        KinematicsEngine.travel_time_from_velocity(
+            NEGATIVE_VAL, V_MAX_E1, V_MAX_E1, ACCEL_E1
+        )
+    with pytest.raises(ValueError):
+        KinematicsEngine.travel_time_from_velocity(
+            DIST_ZERO, V_MAX_E1, V_MAX_E1, ACCEL_E1
+        )

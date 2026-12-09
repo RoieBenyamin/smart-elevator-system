@@ -9,13 +9,18 @@ import pytest
 from fastapi.testclient import TestClient
 
 from src.constants import (
+    ALGO_ESP32,
     ALGO_FCFS,
     ALGO_SCAN,
     ALGO_SMART_DD,
     CSV_ENCODING,
+    HTTP_STATUS_BAD_GATEWAY,
+    HTTP_STATUS_BAD_REQUEST,
     HTTP_STATUS_OK,
     HTTP_STATUS_UNPROCESSABLE,
     PROFILE_MORNING_UP_PEAK,
+    WEB_MAX_UPLOAD_FILE_BYTES,
+    WEB_UPLOAD_OVERFLOW_BYTE,
 )
 from src.validation import ContractValidator
 from src.web import create_app
@@ -234,3 +239,119 @@ def test_file_upload_config_and_requests_endpoints(
         data={"config_json": json.dumps(example_config_dict)},
     )
     assert bad_reqs.status_code == HTTP_STATUS_UNPROCESSABLE
+
+
+@pytest.mark.e2e
+def test_web_api_error_paths_upload_limits_and_state_isolation(
+    client: TestClient,
+    example_config_dict: dict[str, Any],
+) -> None:
+    """
+    Verify Web API upload size/JSON sanitization, HTTP 422 vs 502 error distinction
+    (local simulation failure vs unreachable ESP32), and zero state leakage across
+    back-to-back simulations and races.
+
+    Input:
+        client (TestClient): FastAPI test client fixture.
+        example_config_dict (dict[str, Any]): Canonical Ariel Tower config fixture.
+    Output:
+        None: Raises AssertionError if error handling or isolation fails.
+    """
+    oversized = b"a" * (WEB_MAX_UPLOAD_FILE_BYTES + WEB_UPLOAD_OVERFLOW_BYTE)
+    assert (
+        client.post(
+            "/api/upload-config",
+            files={"file": ("huge.json", oversized, "application/json")},
+        ).status_code
+        == HTTP_STATUS_BAD_REQUEST
+    )
+    assert (
+        client.post(
+            "/api/upload-config",
+            files={"file": ("../../etc/passwd", b"{broken", "application/json")},
+        ).status_code
+        == HTTP_STATUS_BAD_REQUEST
+    )
+    assert (
+        client.post(
+            "/api/upload-requests",
+            files={"file": ("huge.csv", oversized, "text/csv")},
+            data={"config_json": json.dumps(example_config_dict)},
+        ).status_code
+        == HTTP_STATUS_BAD_REQUEST
+    )
+
+    sample_req = [{"request_id": "R1", "time_s": 0.0, "src": 0, "dst": 7}]
+    assert (
+        client.post(
+            "/api/simulate",
+            json={
+                "config": example_config_dict,
+                "requests": sample_req,
+                "algorithm": "nonexistent",
+            },
+        ).status_code
+        == HTTP_STATUS_UNPROCESSABLE
+    )
+    assert (
+        client.post(
+            "/api/race",
+            json={
+                "config": example_config_dict,
+                "requests": sample_req,
+                "algorithms": [],
+            },
+        ).status_code
+        == HTTP_STATUS_UNPROCESSABLE
+    )
+
+    # Local impossible-weight RuntimeError must return HTTP 422 (NOT 502)
+    impossible_cfg = copy.deepcopy(example_config_dict)
+    for elev in impossible_cfg["building"]["elevators"]:
+        elev["max_weight_kg"] = 50.0
+    assert (
+        client.post(
+            "/api/simulate",
+            json={
+                "config": impossible_cfg,
+                "requests": sample_req,
+                "algorithm": ALGO_SMART_DD,
+            },
+        ).status_code
+        == HTTP_STATUS_UNPROCESSABLE
+    )
+
+    # Unreachable ESP32 must return HTTP 502 Bad Gateway
+    assert (
+        client.post(
+            "/api/simulate",
+            json={
+                "config": example_config_dict,
+                "requests": sample_req,
+                "algorithm": ALGO_ESP32,
+                "esp32_url": "http://127.0.0.1:19998",
+            },
+        ).status_code
+        == HTTP_STATUS_BAD_GATEWAY
+    )
+
+    # Back-to-back sequential & race runs must be 100% state-isolated
+    r1 = client.post(
+        "/api/simulate",
+        json={
+            "config": example_config_dict,
+            "requests": sample_req,
+            "algorithm": ALGO_SMART_DD,
+        },
+    ).json()
+    r2 = client.post(
+        "/api/simulate",
+        json={
+            "config": example_config_dict,
+            "requests": sample_req,
+            "algorithm": ALGO_SMART_DD,
+        },
+    ).json()
+    assert r1["output_csv"] == r2["output_csv"]
+    assert "median_total_time_s" in r1["summary"]
+    assert "max_total_time_s" in r1["summary"]

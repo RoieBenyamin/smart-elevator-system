@@ -10,8 +10,9 @@ from typing import Any, Final, Optional
 
 from src.constants import (
     CSV_DELIMITER,
-    CSV_ENCODING,
+    CSV_ENCODING_BOM_SAFE,
     CSV_NEWLINE,
+    CSV_NUMERIC_UNDERSCORE,
     OUTPUT_CSV_HEADERS,
     REQUESTS_CSV_HEADERS,
     RULE_BOARDING_MIN_LE_MEAN,
@@ -40,6 +41,7 @@ from src.models import (
     Response,
     SimulationConfig,
 )
+from src.models.floor_set import FLOOR_RANGE_MAX_KEY, FLOOR_RANGE_MIN_KEY
 from src.validation.exceptions import (
     ContractValidationError,
     SemanticRuleError,
@@ -47,7 +49,6 @@ from src.validation.exceptions import (
 from src.validation.schema_validator import SchemaValidator
 
 CSV_FIRST_DATA_LINE_NUMBER: Final[int] = 2
-DECIMAL_MARKER_DISALLOWED: Final[str] = ","
 COL_REQUEST_ID: Final[int] = 0
 COL_TIME_S: Final[int] = 1
 COL_SRC: Final[int] = 2
@@ -55,11 +56,15 @@ COL_DST: Final[int] = 3
 COL_ELEVATOR_ID: Final[int] = 4
 COL_EVENT: Final[int] = 5
 COL_FLOOR: Final[int] = 6
+ALLOWED_OUTPUT_EVENT_SETS: Final[tuple[frozenset[EventType], ...]] = (
+    frozenset({EventType.ASSIGN}),
+    frozenset({EventType.ASSIGN, EventType.PICKUP, EventType.DROPOFF}),
+)
 
 
 def _parse_strict_csv_int(raw: str, field_name: str, row_label: str) -> int:
     """
-    Parse a strict integer token from a CSV cell without accepting floats.
+    Parse a strict integer token from a CSV cell without accepting floats or underscores.
 
     Input:
         raw (str): Raw CSV cell text.
@@ -69,7 +74,7 @@ def _parse_strict_csv_int(raw: str, field_name: str, row_label: str) -> int:
         int: Parsed integer value.
     """
     stripped = raw.strip()
-    if not stripped or "_" in stripped:
+    if not stripped or CSV_NUMERIC_UNDERSCORE in stripped:
         raise ContractValidationError(
             f"Invalid integer '{raw}' for column '{field_name}'.",
             field_path=row_label,
@@ -85,7 +90,7 @@ def _parse_strict_csv_int(raw: str, field_name: str, row_label: str) -> int:
 
 def _parse_strict_csv_float(raw: str, field_name: str, row_label: str) -> float:
     """
-    Parse a finite decimal float from a CSV cell using dot decimal separator.
+    Parse a finite decimal float from a CSV cell using dot decimal separator and no underscores.
 
     Input:
         raw (str): Raw CSV cell text.
@@ -95,7 +100,11 @@ def _parse_strict_csv_float(raw: str, field_name: str, row_label: str) -> float:
         float: Parsed finite floating-point number.
     """
     stripped = raw.strip()
-    if not stripped or DECIMAL_MARKER_DISALLOWED in stripped:
+    if (
+        not stripped
+        or CSV_DELIMITER in stripped
+        or CSV_NUMERIC_UNDERSCORE in stripped
+    ):
         raise ContractValidationError(
             f"Invalid decimal number '{raw}' for column '{field_name}'.",
             field_path=row_label,
@@ -113,6 +122,111 @@ def _parse_strict_csv_float(raw: str, field_name: str, row_label: str) -> float:
             field_path=row_label,
         )
     return parsed
+
+
+def _read_csv_rows_checked(
+    path: Path,
+    expected_headers: tuple[str, ...],
+    file_label: str,
+) -> list[tuple[str, list[str]]]:
+    """
+    Read a UTF-8 (BOM-safe) CSV file, validate its exact header and column count per row.
+
+    Input:
+        path (Path): Filesystem path to the CSV file.
+        expected_headers (tuple[str, ...]): Canonical header column names.
+        file_label (str): Human-readable file label for error messages.
+    Output:
+        list[tuple[str, list[str]]]: Pairs of (row_label, raw_cells) for each data row.
+    """
+    if not path.is_file():
+        raise ContractValidationError(f"{file_label} file not found: {path}")
+    try:
+        with path.open(
+            "r", encoding=CSV_ENCODING_BOM_SAFE, newline=CSV_NEWLINE
+        ) as csv_file:
+            reader = csv.reader(csv_file, delimiter=CSV_DELIMITER)
+            header = next(reader, None)
+            if header is None or tuple(header) != expected_headers:
+                raise ContractValidationError(
+                    f"Invalid {file_label} header. Expected {list(expected_headers)}, "
+                    f"got {header}.",
+                    field_path="line 1",
+                )
+            expected_count = len(expected_headers)
+            data_rows: list[tuple[str, list[str]]] = []
+            for line_num, raw_row in enumerate(
+                reader, start=CSV_FIRST_DATA_LINE_NUMBER
+            ):
+                row_label = f"line {line_num}"
+                if len(raw_row) != expected_count:
+                    raise ContractValidationError(
+                        f"Expected {expected_count} columns, got {len(raw_row)}.",
+                        field_path=row_label,
+                    )
+                data_rows.append((row_label, raw_row))
+            return data_rows
+    except UnicodeDecodeError as exc:
+        raise ContractValidationError(
+            f"Invalid UTF-8 encoding in '{path}': {exc.reason}"
+        ) from exc
+
+
+def _validate_output_lifecycles(rows: list[OutputRow]) -> None:
+    """
+    Verify per-request event uniqueness, complete lifecycle sets ({ASSIGN} or
+    {ASSIGN, PICKUP, DROPOFF}), chronological order, and consistent trip metadata.
+
+    Input:
+        rows (list[OutputRow]): Schema-validated OutputRow sequence from output.csv.
+    Output:
+        None: Raises ContractValidationError on any lifecycle inconsistency.
+    """
+    seen_events: dict[tuple[str, EventType], float] = {}
+    trip_meta: dict[str, tuple[int, int, str]] = {}
+    events_by_req: dict[str, set[EventType]] = {}
+
+    for row in rows:
+        key = (row.request_id, row.event)
+        if key in seen_events:
+            raise ContractValidationError(
+                f"Duplicate {row.event.value} event for request_id '{row.request_id}'.",
+                field_path="$.event",
+            )
+        seen_events[key] = row.time_s
+        events_by_req.setdefault(row.request_id, set()).add(row.event)
+
+        meta = (row.src, row.dst, row.elevator_id)
+        existing = trip_meta.get(row.request_id)
+        if existing is not None and existing != meta:
+            raise ContractValidationError(
+                f"Inconsistent (src, dst, elevator_id) across rows for '{row.request_id}'.",
+                field_path="$.request_id",
+            )
+        trip_meta[row.request_id] = meta
+
+    for req_id, ev_set in events_by_req.items():
+        if frozenset(ev_set) not in ALLOWED_OUTPUT_EVENT_SETS:
+            raise ContractValidationError(
+                f"Incomplete or invalid event lifecycle {sorted(e.value for e in ev_set)} "
+                f"for request_id '{req_id}'.",
+                field_path="$.event",
+            )
+        t_assign = seen_events[(req_id, EventType.ASSIGN)]
+        t_pickup = seen_events.get((req_id, EventType.PICKUP))
+        t_dropoff = seen_events.get((req_id, EventType.DROPOFF))
+        if t_pickup is not None and t_pickup < t_assign:
+            raise ContractValidationError(
+                f"Output CSV chronology violated for '{req_id}': "
+                f"PICKUP ({t_pickup}) < ASSIGN ({t_assign}).",
+                field_path="$.time_s",
+            )
+        if t_pickup is not None and t_dropoff is not None and t_dropoff < t_pickup:
+            raise ContractValidationError(
+                f"Output CSV chronology violated for '{req_id}': "
+                f"DROPOFF ({t_dropoff}) < PICKUP ({t_pickup}).",
+                field_path="$.time_s",
+            )
 
 
 class ContractValidator:
@@ -151,16 +265,83 @@ class ContractValidator:
         Output:
             FloorSet: Validated FloorSet instance.
         """
-        if isinstance(floors_raw, dict) and floors_raw["max"] < floors_raw["min"]:
+        if (
+            isinstance(floors_raw, dict)
+            and floors_raw[FLOOR_RANGE_MAX_KEY] < floors_raw[FLOOR_RANGE_MIN_KEY]
+        ):
             raise SemanticRuleError(
                 message=(
-                    f"Floor range max ({floors_raw['max']}) must be >= "
-                    f"min ({floors_raw['min']})."
+                    f"Floor range max ({floors_raw[FLOOR_RANGE_MAX_KEY]}) must be >= "
+                    f"min ({floors_raw[FLOOR_RANGE_MIN_KEY]})."
                 ),
                 rule_number=RULE_FLOOR_RANGE_ORDER,
                 field_path=field_path,
             )
-        return FloorSet.from_raw(floors_raw)
+        try:
+            return FloorSet.from_raw(floors_raw)
+        except ValueError as exc:
+            raise ContractValidationError(str(exc), field_path=field_path) from exc
+
+    def _validate_elevator_rules(
+        self,
+        elev_raw: dict[str, Any],
+        elev_path: str,
+        building_floors: FloorSet,
+        seen_ids: set[str],
+    ) -> None:
+        """
+        Enforce Section 13 Rules #1, #2, #3, #4, and #5 for a single elevator config.
+
+        Input:
+            elev_raw (dict[str, Any]): Schema-validated elevator dictionary.
+            elev_path (str): JSON path prefix for diagnostics.
+            building_floors (FloorSet): Validated building FloorSet.
+            seen_ids (set[str]): Running set of previously seen elevator IDs.
+        Output:
+            None: Raises SemanticRuleError if any rule fails.
+        """
+        elev_id: str = elev_raw["id"]
+        if elev_id in seen_ids:
+            raise SemanticRuleError(
+                message=f"Duplicate elevator id '{elev_id}'.",
+                rule_number=RULE_UNIQUE_ELEVATOR_IDS,
+                field_path=f"{elev_path}.id",
+            )
+        seen_ids.add(elev_id)
+
+        elev_floors = self._validate_floor_range_order(
+            elev_raw["floors"], field_path=f"{elev_path}.floors"
+        )
+        if not elev_floors.is_subset_of(building_floors):
+            invalid_floors = sorted(elev_floors.floors - building_floors.floors)
+            raise SemanticRuleError(
+                message=(
+                    f"Elevator '{elev_id}' serves floors outside building floors: "
+                    f"{invalid_floors}."
+                ),
+                rule_number=RULE_ELEVATOR_FLOORS_SUBSET,
+                field_path=f"{elev_path}.floors",
+            )
+        initial_floor: int = elev_raw["initial_floor"]
+        if not elev_floors.contains(initial_floor):
+            raise SemanticRuleError(
+                message=(
+                    f"Elevator '{elev_id}' initial_floor ({initial_floor}) is not "
+                    "in the elevator's served floors."
+                ),
+                rule_number=RULE_INITIAL_FLOOR_IN_ELEVATOR,
+                field_path=f"{elev_path}.initial_floor",
+            )
+        boarding_raw: dict[str, Any] = elev_raw["boarding_time_s"]
+        if boarding_raw["min"] > boarding_raw["mean"]:
+            raise SemanticRuleError(
+                message=(
+                    f"Elevator '{elev_id}' boarding_time_s.min "
+                    f"({boarding_raw['min']}) > mean ({boarding_raw['mean']})."
+                ),
+                rule_number=RULE_BOARDING_MIN_LE_MEAN,
+                field_path=f"{elev_path}.boarding_time_s",
+            )
 
     def validate_config_dict(self, data: dict[str, Any]) -> SimulationConfig:
         """
@@ -176,84 +357,31 @@ class ContractValidator:
 
         building_raw: dict[str, Any] = data["building"]
         building_floors = self._validate_floor_range_order(
-            building_raw["floors"],
-            field_path="$.building.floors",
+            building_raw["floors"], field_path="$.building.floors"
         )
-
-        # Rule #7: lobby_floor must belong to building floors when present
         metadata_raw: Optional[dict[str, Any]] = building_raw.get("metadata")
         if metadata_raw is not None and "lobby_floor" in metadata_raw:
             lobby_floor = metadata_raw["lobby_floor"]
             if not building_floors.contains(lobby_floor):
                 raise SemanticRuleError(
-                    message=(
-                        f"lobby_floor ({lobby_floor}) is not in building floors."
-                    ),
+                    message=f"lobby_floor ({lobby_floor}) is not in building floors.",
                     rule_number=RULE_LOBBY_FLOOR_IN_BUILDING,
                     field_path="$.building.metadata.lobby_floor",
                 )
 
-        seen_elevator_ids: set[str] = set()
+        seen_ids: set[str] = set()
         for idx, elev_raw in enumerate(building_raw["elevators"]):
-            elev_path = f"$.building.elevators[{idx}]"
-            elev_id: str = elev_raw["id"]
-
-            # Rule #1: elevator IDs must be unique
-            if elev_id in seen_elevator_ids:
-                raise SemanticRuleError(
-                    message=f"Duplicate elevator id '{elev_id}'.",
-                    rule_number=RULE_UNIQUE_ELEVATOR_IDS,
-                    field_path=f"{elev_path}.id",
-                )
-            seen_elevator_ids.add(elev_id)
-
-            # Rule #4: floor range max >= min
-            elev_floors = self._validate_floor_range_order(
-                elev_raw["floors"],
-                field_path=f"{elev_path}.floors",
+            self._validate_elevator_rules(
+                elev_raw, f"$.building.elevators[{idx}]", building_floors, seen_ids
             )
-
-            # Rule #2: elevator floors must be a subset of building floors
-            if not elev_floors.is_subset_of(building_floors):
-                invalid_floors = sorted(elev_floors.floors - building_floors.floors)
-                raise SemanticRuleError(
-                    message=(
-                        f"Elevator '{elev_id}' serves floors outside building floors: "
-                        f"{invalid_floors}."
-                    ),
-                    rule_number=RULE_ELEVATOR_FLOORS_SUBSET,
-                    field_path=f"{elev_path}.floors",
-                )
-
-            # Rule #3: initial_floor must belong to elevator floors
-            initial_floor: int = elev_raw["initial_floor"]
-            if not elev_floors.contains(initial_floor):
-                raise SemanticRuleError(
-                    message=(
-                        f"Elevator '{elev_id}' initial_floor ({initial_floor}) is not "
-                        "in the elevator's served floors."
-                    ),
-                    rule_number=RULE_INITIAL_FLOOR_IN_ELEVATOR,
-                    field_path=f"{elev_path}.initial_floor",
-                )
-
-            # Rule #5: boarding_time_s.min <= boarding_time_s.mean
-            boarding_raw: dict[str, Any] = elev_raw["boarding_time_s"]
-            if boarding_raw["min"] > boarding_raw["mean"]:
-                raise SemanticRuleError(
-                    message=(
-                        f"Elevator '{elev_id}' boarding_time_s.min "
-                        f"({boarding_raw['min']}) > mean ({boarding_raw['mean']})."
-                    ),
-                    rule_number=RULE_BOARDING_MIN_LE_MEAN,
-                    field_path=f"{elev_path}.boarding_time_s",
-                )
-
-        return SimulationConfig.from_dict(data)
+        try:
+            return SimulationConfig.from_dict(data)
+        except ValueError as exc:
+            raise ContractValidationError(str(exc), field_path="$") from exc
 
     def validate_config_file(self, path: Path) -> SimulationConfig:
         """
-        Load a JSON configuration file from disk and validate it strictly.
+        Load a JSON configuration file from disk (UTF-8 / BOM-safe) and validate it strictly.
 
         Input:
             path (Path): Filesystem path to config.json.
@@ -263,12 +391,20 @@ class ContractValidator:
         if not path.is_file():
             raise ContractValidationError(f"Configuration file not found: {path}")
         try:
-            with path.open("r", encoding=CSV_ENCODING) as config_file:
-                raw_data = json.load(config_file)
+            with path.open("r", encoding=CSV_ENCODING_BOM_SAFE) as config_file:
+                raw_data: Any = json.load(config_file)
+        except UnicodeDecodeError as exc:
+            raise ContractValidationError(
+                f"Invalid UTF-8 encoding in '{path}': {exc.reason}"
+            ) from exc
         except json.JSONDecodeError as exc:
             raise ContractValidationError(
                 f"Malformed JSON in '{path}': {exc.msg}"
             ) from exc
+        if not isinstance(raw_data, dict):
+            raise ContractValidationError(
+                "SimulationConfig root must be a JSON object.", field_path="$"
+            )
         return self.validate_config_dict(raw_data)
 
     def validate_request(
@@ -297,9 +433,7 @@ class ContractValidator:
                 rule_number=RULE_REQUEST_VALID_AND_SERVABLE,
                 field_path=field_path or "$.dst",
             )
-
-        eligible = config.building.eligible_elevators(src, dst)
-        if not eligible:
+        if not config.building.eligible_elevators(src, dst):
             raise SemanticRuleError(
                 message=(
                     f"Request '{data['request_id']}' ({src} -> {dst}) cannot be served "
@@ -308,8 +442,12 @@ class ContractValidator:
                 rule_number=RULE_REQUEST_VALID_AND_SERVABLE,
                 field_path=field_path or "$",
             )
-
-        return Request.from_dict(data)
+        try:
+            return Request.from_dict(data)
+        except ValueError as exc:
+            raise ContractValidationError(
+                str(exc), field_path=field_path or "$"
+            ) from exc
 
     def validate_response(
         self,
@@ -356,8 +494,10 @@ class ContractValidator:
                 rule_number=RULE_RESPONSE_ELIGIBLE_ELEVATOR,
                 field_path="$.elevator_id",
             )
-
-        return Response.from_dict(data)
+        try:
+            return Response.from_dict(data)
+        except ValueError as exc:
+            raise ContractValidationError(str(exc), field_path="$") from exc
 
     def validate_elevator_state(
         self,
@@ -396,15 +536,16 @@ class ContractValidator:
                 f"[{config.building.floors.min_floor}, {config.building.floors.max_floor}].",
                 field_path="$.floor",
             )
-
         for idx, stop_floor in enumerate(data["queue"]):
             if not elevator.floors.contains(stop_floor):
                 raise ContractValidationError(
                     f"Queued stop ({stop_floor}) is not served by elevator '{elevator_id}'.",
                     field_path=f"$.queue[{idx}]",
                 )
-
-        return ElevatorState.from_dict(data)
+        try:
+            return ElevatorState.from_dict(data)
+        except ValueError as exc:
+            raise ContractValidationError(str(exc), field_path="$") from exc
 
     def validate_output_row(
         self,
@@ -439,7 +580,10 @@ class ContractValidator:
                 f"got {data['floor']}.",
                 field_path="$.floor",
             )
-        row = OutputRow.from_dict(data)
+        try:
+            row = OutputRow.from_dict(data)
+        except ValueError as exc:
+            raise ContractValidationError(str(exc), field_path="$") from exc
 
         if config is not None:
             try:
@@ -459,7 +603,6 @@ class ContractValidator:
                     rule_number=RULE_RESPONSE_ELIGIBLE_ELEVATOR,
                     field_path="$.elevator_id",
                 )
-
         return row
 
     def validate_requests_csv(
@@ -477,65 +620,41 @@ class ContractValidator:
         Output:
             list[Request]: Ordered list of validated Request objects.
         """
-        if not path.is_file():
-            raise ContractValidationError(f"Requests CSV file not found: {path}")
-
+        raw_rows = _read_csv_rows_checked(path, REQUESTS_CSV_HEADERS, "requests.csv")
         requests: list[Request] = []
         seen_ids: set[str] = set()
         previous_sort_key: Optional[tuple[float, str]] = None
 
-        with path.open("r", encoding=CSV_ENCODING, newline=CSV_NEWLINE) as csv_file:
-            reader = csv.reader(csv_file, delimiter=CSV_DELIMITER)
-            header = next(reader, None)
-            if header is None or tuple(header) != REQUESTS_CSV_HEADERS:
+        for row_label, raw_row in raw_rows:
+            req_id = raw_row[COL_REQUEST_ID].strip()
+            time_s = _parse_strict_csv_float(raw_row[COL_TIME_S], "time_s", row_label)
+            src = _parse_strict_csv_int(raw_row[COL_SRC], "src", row_label)
+            dst = _parse_strict_csv_int(raw_row[COL_DST], "dst", row_label)
+
+            if req_id in seen_ids:
                 raise ContractValidationError(
-                    f"Invalid requests.csv header. Expected {list(REQUESTS_CSV_HEADERS)}, "
-                    f"got {header}.",
-                    field_path="line 1",
+                    f"Duplicate request_id '{req_id}' in requests.csv.",
+                    field_path=row_label,
                 )
+            seen_ids.add(req_id)
 
-            expected_col_count = len(REQUESTS_CSV_HEADERS)
-            for line_num, raw_row in enumerate(
-                reader, start=CSV_FIRST_DATA_LINE_NUMBER
-            ):
-                row_label = f"line {line_num}"
-                if len(raw_row) != expected_col_count:
-                    raise ContractValidationError(
-                        f"Expected {expected_col_count} columns, got {len(raw_row)}.",
-                        field_path=row_label,
-                    )
-                req_id = raw_row[COL_REQUEST_ID].strip()
-                time_s = _parse_strict_csv_float(
-                    raw_row[COL_TIME_S], "time_s", row_label
+            sort_key = (time_s, req_id)
+            if previous_sort_key is not None and sort_key < previous_sort_key:
+                raise ContractValidationError(
+                    "requests.csv must be sorted ascending by (time_s, request_id).",
+                    field_path=row_label,
                 )
-                src = _parse_strict_csv_int(raw_row[COL_SRC], "src", row_label)
-                dst = _parse_strict_csv_int(raw_row[COL_DST], "dst", row_label)
+            previous_sort_key = sort_key
 
-                if req_id in seen_ids:
-                    raise ContractValidationError(
-                        f"Duplicate request_id '{req_id}' in requests.csv.",
-                        field_path=row_label,
-                    )
-                seen_ids.add(req_id)
-
-                sort_key = (time_s, req_id)
-                if previous_sort_key is not None and sort_key < previous_sort_key:
-                    raise ContractValidationError(
-                        "requests.csv must be sorted ascending by (time_s, request_id).",
-                        field_path=row_label,
-                    )
-                previous_sort_key = sort_key
-
-                payload: dict[str, Any] = {
-                    "request_id": req_id,
-                    "time_s": time_s,
-                    "src": src,
-                    "dst": dst,
-                }
-                requests.append(
-                    self.validate_request(payload, config, field_path=row_label)
-                )
-
+            payload: dict[str, Any] = {
+                "request_id": req_id,
+                "time_s": time_s,
+                "src": src,
+                "dst": dst,
+            }
+            requests.append(
+                self.validate_request(payload, config, field_path=row_label)
+            )
         return requests
 
     def validate_output_csv(
@@ -552,71 +671,21 @@ class ContractValidator:
         Output:
             list[OutputRow]: List of validated OutputRow objects.
         """
-        if not path.is_file():
-            raise ContractValidationError(f"Output CSV file not found: {path}")
-
+        raw_rows = _read_csv_rows_checked(path, OUTPUT_CSV_HEADERS, "output.csv")
         rows: list[OutputRow] = []
-        with path.open("r", encoding=CSV_ENCODING, newline=CSV_NEWLINE) as csv_file:
-            reader = csv.reader(csv_file, delimiter=CSV_DELIMITER)
-            header = next(reader, None)
-            if header is None or tuple(header) != OUTPUT_CSV_HEADERS:
-                raise ContractValidationError(
-                    f"Invalid output.csv header. Expected {list(OUTPUT_CSV_HEADERS)}, "
-                    f"got {header}.",
-                    field_path="line 1",
-                )
+        for row_label, raw_row in raw_rows:
+            payload: dict[str, Any] = {
+                "request_id": raw_row[COL_REQUEST_ID].strip(),
+                "time_s": _parse_strict_csv_float(
+                    raw_row[COL_TIME_S], "time_s", row_label
+                ),
+                "src": _parse_strict_csv_int(raw_row[COL_SRC], "src", row_label),
+                "dst": _parse_strict_csv_int(raw_row[COL_DST], "dst", row_label),
+                "elevator_id": raw_row[COL_ELEVATOR_ID].strip(),
+                "event": raw_row[COL_EVENT].strip(),
+                "floor": _parse_strict_csv_int(raw_row[COL_FLOOR], "floor", row_label),
+            }
+            rows.append(self.validate_output_row(payload, config=config))
 
-            expected_col_count = len(OUTPUT_CSV_HEADERS)
-            for line_num, raw_row in enumerate(
-                reader, start=CSV_FIRST_DATA_LINE_NUMBER
-            ):
-                row_label = f"line {line_num}"
-                if len(raw_row) != expected_col_count:
-                    raise ContractValidationError(
-                        f"Expected {expected_col_count} columns, got {len(raw_row)}.",
-                        field_path=row_label,
-                    )
-                payload: dict[str, Any] = {
-                    "request_id": raw_row[COL_REQUEST_ID].strip(),
-                    "time_s": _parse_strict_csv_float(
-                        raw_row[COL_TIME_S], "time_s", row_label
-                    ),
-                    "src": _parse_strict_csv_int(raw_row[COL_SRC], "src", row_label),
-                    "dst": _parse_strict_csv_int(raw_row[COL_DST], "dst", row_label),
-                    "elevator_id": raw_row[COL_ELEVATOR_ID].strip(),
-                    "event": raw_row[COL_EVENT].strip(),
-                    "floor": _parse_strict_csv_int(
-                        raw_row[COL_FLOOR], "floor", row_label
-                    ),
-                }
-                validated_row = self.validate_output_row(payload, config=config)
-                rows.append(validated_row)
-
-        # Verify per-request lifecycle chronology (ASSIGN <= PICKUP <= DROPOFF) and no duplicate events
-        seen_events: dict[tuple[str, EventType], float] = {}
-        for row in rows:
-            key = (row.request_id, row.event)
-            if key in seen_events:
-                raise ContractValidationError(
-                    f"Duplicate {row.event.value} event for request_id '{row.request_id}'.",
-                    field_path="$.event",
-                )
-            seen_events[key] = row.time_s
-
-        request_ids = {row.request_id for row in rows}
-        for req_id in request_ids:
-            t_assign = seen_events.get((req_id, EventType.ASSIGN))
-            t_pickup = seen_events.get((req_id, EventType.PICKUP))
-            t_dropoff = seen_events.get((req_id, EventType.DROPOFF))
-            if t_assign is not None and t_pickup is not None and t_pickup < t_assign:
-                raise ContractValidationError(
-                    f"Output CSV chronology violated for '{req_id}': PICKUP ({t_pickup}) < ASSIGN ({t_assign}).",
-                    field_path="$.time_s",
-                )
-            if t_pickup is not None and t_dropoff is not None and t_dropoff < t_pickup:
-                raise ContractValidationError(
-                    f"Output CSV chronology violated for '{req_id}': DROPOFF ({t_dropoff}) < PICKUP ({t_pickup}).",
-                    field_path="$.time_s",
-                )
-
+        _validate_output_lifecycles(rows)
         return rows

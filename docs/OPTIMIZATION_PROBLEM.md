@@ -101,7 +101,7 @@ All times are measured **per passenger**. If the passenger's first car arrived f
 The objective is to minimize the **mean total journey time** over all passengers:
 $$\min_{\pi} \; \bar{J}(\pi) = \frac{1}{|R|} \sum_{i=1}^{|R|} \left( t_i^{\text{dropoff}}(\pi) - t_i^{\text{assign}} \right)$$
 
-Secondary KPIs reported alongside $\bar{J}$: mean waiting time $\bar{W}$, mean ride time $\bar{U}$ (so $\bar{J} = \bar{W} + \bar{U}$), P95 and maximum of $J_i$, and the number of full-car retries.
+- **Secondary KPIs** reported alongside $\bar{J}$: mean, median (P50), P95, and maximum of waiting time $W_i$, ride time $U_i$, and total journey time $J_i$ (with $\bar{J} = \bar{W} + \bar{U}$), plus the number of full-car overflow retries.
 
 ### 4.3 Hard Constraints
 
@@ -157,13 +157,13 @@ The simulator and the algorithm make the following simplifications. They apply e
 3. **Arriving while the doors are open.** A passenger who calls the car while its doors are open at their floor boards at once, and `PICKUP` = call time (waiting time 0).
 4. **No door reopening.** If the doors are already closing, the car does not reopen. The car leaves and the passenger waits for it to come back.
 5. **Diversion while moving.** A moving car takes a new, closer stop only if it can still brake in time ($d_{\text{brake}} = v^2 / 2a$). Otherwise the stop is served later.
-6. **Full car.** A passenger who cannot board sends a new request immediately (Section 9). It may be assigned to the same car again. After `MAX_OVERFLOW_RETRIES` = 20 retries the simulation stops with an error.
+6. **Full car.** A passenger who cannot board sends a new request immediately (Section 9). It may be assigned to the same car again. An empty car that still cannot admit a single passenger (impossible weight limit) aborts after `MAX_OVERFLOW_RETRIES = 20`; for genuine heavy bursts on small non-empty cars, the safety guard scales dynamically (`max(MAX_OVERFLOW_RETRIES, N * RETRY_SAFETY_MULTIPLIER)`) so legitimate congestion never terminates prematurely.
 7. **Idle cars stay put.** A car with no work stays at its last floor; there is no repositioning (e.g. to the lobby).
 8. **Not modeled:** passengers giving up, cancelled calls, door obstruction, out-of-service cars, energy consumption.
 9. **Boarding-time randomness.** Boarding times come from one random stream drawn in event order, so different algorithms can see different boarding times for the same passenger (see [RESULTS.md](RESULTS.md), section 6).
 
 **Allocator (Smart DD shadow model)**
-1. The rollout starts from the last reported integer floor and the time of that report, as if the car were standing still with its doors closed. It ignores the car's current speed and door state.
+1. Before each `allocate()` call, the simulator emits fresh Section-8 integer `last_passed_floor` `ElevatorState` snapshots for moving cars. The shadow model tracks `departed_floor` so a moving or door-closing car does not falsely assume it can re-serve a floor it just passed, while starting rollouts from `max(request.time_s, last_update_time_s)` at rest (ignoring instantaneous speed and partial door progress).
 2. Boarding and alighting use `boarding_time_s.mean`. Because the simulator clamps the normal distribution at `min`, the true average is slightly higher, so the rollout is slightly optimistic.
 3. `ElevatorState` contains no passenger identities, so the shadow model infers who has boarded or left from the stop queue and the reported person count. In unusual sequences (e.g. a full car followed by a retry) this inference can be wrong until the next report corrects it.
 4. The heuristic adjustments (grouping bonus, zone weight, lobby bias) are hand-tuned constants. The ablation in [RESULTS.md](RESULTS.md) shows that removing them changes the average by less than 1 s at moderate load.

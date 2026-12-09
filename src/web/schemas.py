@@ -14,7 +14,10 @@ from src.constants import (
     RACE_DEFAULT_ALGORITHMS,
     WEB_DEFAULT_GUI_DURATION_S,
     WEB_DEFAULT_GUI_REQUEST_COUNT,
+    WEB_MAX_DURATION_S,
     WEB_MAX_GUI_REQUEST_COUNT,
+    WEB_MAX_OUTPUT_ROWS_EXPORT,
+    WEB_MAX_REQUESTS_PER_CALL,
 )
 
 
@@ -55,6 +58,8 @@ class GenerateRequestsPayload(BaseModel):
     duration_s: float = Field(
         default=WEB_DEFAULT_GUI_DURATION_S,
         ge=MIN_VALID_TIME_S,
+        le=WEB_MAX_DURATION_S,
+        allow_inf_nan=False,
     )
     seed: Optional[int] = Field(default=None)
 
@@ -65,7 +70,7 @@ class SimulatePayload(BaseModel):
 
     Input:
         config (dict[str, Any]): Raw SimulationConfig JSON dictionary.
-        requests (list[dict[str, Any]]): List of Request dictionaries.
+        requests (list[dict[str, Any]]): Bounded list of Request dictionaries.
         algorithm (str): Algorithm identifier ('fcfs', 'scan', 'smart_dd', 'esp32').
         esp32_url (Optional[str]): Optional ESP32 base URL when algorithm == 'esp32'.
     Output:
@@ -73,7 +78,7 @@ class SimulatePayload(BaseModel):
     """
 
     config: dict[str, Any]
-    requests: list[dict[str, Any]]
+    requests: list[dict[str, Any]] = Field(max_length=WEB_MAX_REQUESTS_PER_CALL)
     algorithm: str = Field(default=ALGO_SMART_DD)
     esp32_url: Optional[str] = Field(default=None)
 
@@ -84,14 +89,14 @@ class RacePayload(BaseModel):
 
     Input:
         config (dict[str, Any]): Raw SimulationConfig JSON dictionary.
-        requests (list[dict[str, Any]]): List of Request dictionaries.
+        requests (list[dict[str, Any]]): Bounded list of Request dictionaries.
         algorithms (list[str]): Ordered list of algorithm names to race.
     Output:
         RacePayload: Validated API input model.
     """
 
     config: dict[str, Any]
-    requests: list[dict[str, Any]]
+    requests: list[dict[str, Any]] = Field(max_length=WEB_MAX_REQUESTS_PER_CALL)
     algorithms: list[str] = Field(
         default_factory=lambda: list(RACE_DEFAULT_ALGORITHMS)
     )
@@ -102,9 +107,11 @@ class ExportCsvPayload(BaseModel):
     Request body for downloading validated CONTRACT.md Section-12 output.csv.
 
     Input:
-        output_rows (list[dict[str, Any]]): List of OutputCsvRow dictionaries.
+        output_rows (list[dict[str, Any]]): Bounded list of OutputCsvRow dictionaries.
     Output:
         ExportCsvPayload: Validated API input model.
     """
 
-    output_rows: list[dict[str, Any]]
+    output_rows: list[dict[str, Any]] = Field(
+        max_length=WEB_MAX_OUTPUT_ROWS_EXPORT
+    )

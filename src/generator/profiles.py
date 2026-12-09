@@ -7,10 +7,15 @@ from enum import Enum
 from typing import Final, Optional
 
 from src.constants import (
+    BUILDING_TYPE_HOSPITAL,
+    BUILDING_TYPE_HOTEL,
+    BUILDING_TYPE_MIXED,
     BUILDING_TYPE_RESIDENTIAL,
     DEFAULT_GROUND_FLOOR,
     EVENING_PEAK_LOBBY_DEST_PROB,
     HALF_FACTOR,
+    MAX_UNIT_FRACTION,
+    MIN_UNIT_FRACTION,
     MIN_VALID_TIME_S,
     MIXED_LOBBY_ORIGIN_SPLIT,
     MIXED_LOBBY_TRIP_PROB,
@@ -28,8 +33,9 @@ from src.constants import (
 )
 from src.models import BuildingConfig
 
-
-MAX_UNIT_FRACTION: Final[float] = 1.0
+HOSPITAL_INTERFLOOR_LOBBY_PROB: Final[float] = 0.25
+HOTEL_MIXED_LOBBY_PROB: Final[float] = 0.55
+MIXED_BUILDING_LOBBY_PROB: Final[float] = 0.45
 
 
 class TrafficProfile(str, Enum):
@@ -102,11 +108,51 @@ def sample_arrival_time(
                 center_fraction - half_window,
                 center_fraction + half_window,
             )
-            clamped = max(MIN_VALID_TIME_S, min(MAX_UNIT_FRACTION, raw_fraction))
+            clamped = max(MIN_UNIT_FRACTION, min(MAX_UNIT_FRACTION, raw_fraction))
             return clamped * duration_s
         return rng.uniform(MIN_VALID_TIME_S, duration_s)
 
     return rng.uniform(MIN_VALID_TIME_S, duration_s)
+
+
+def _resolve_mixed_lobby_prob(building_type: Optional[str]) -> float:
+    """
+    Return the lobby-trip probability for MIXED traffic tailored to building_type.
+
+    Input:
+        building_type (Optional[str]): Optional BuildingMetadata.building_type hint.
+    Output:
+        float: Probability in [0, 1] that a MIXED trip starts or ends at the lobby.
+    """
+    if building_type == BUILDING_TYPE_HOSPITAL:
+        return HOSPITAL_INTERFLOOR_LOBBY_PROB
+    if building_type == BUILDING_TYPE_HOTEL:
+        return HOTEL_MIXED_LOBBY_PROB
+    if building_type == BUILDING_TYPE_MIXED:
+        return MIXED_BUILDING_LOBBY_PROB
+    return MIXED_LOBBY_TRIP_PROB
+
+
+def _pick_lobby_pair(
+    rng: random.Random,
+    from_lobby_pairs: tuple[tuple[int, int], ...],
+    to_lobby_pairs: tuple[tuple[int, int], ...],
+) -> Optional[tuple[int, int]]:
+    """
+    Choose a lobby-bound or lobby-originating pair according to MIXED_LOBBY_ORIGIN_SPLIT.
+
+    Input:
+        rng (random.Random): Isolated seeded RNG instance.
+        from_lobby_pairs (tuple[tuple[int, int], ...]): Co-servable pairs starting at lobby.
+        to_lobby_pairs (tuple[tuple[int, int], ...]): Co-servable pairs ending at lobby.
+    Output:
+        Optional[tuple[int, int]]: Selected lobby pair, or None if neither pool exists.
+    """
+    if rng.random() < MIXED_LOBBY_ORIGIN_SPLIT and from_lobby_pairs:
+        return rng.choice(from_lobby_pairs)
+    if to_lobby_pairs:
+        return rng.choice(to_lobby_pairs)
+    return rng.choice(from_lobby_pairs) if from_lobby_pairs else None
 
 
 def sample_trip_pair(
@@ -117,6 +163,8 @@ def sample_trip_pair(
     interfloor_pairs: tuple[tuple[int, int], ...],
     profile: TrafficProfile,
     building_type: Optional[str],
+    up_from_lobby_pairs: Optional[tuple[tuple[int, int], ...]] = None,
+    down_to_lobby_pairs: Optional[tuple[tuple[int, int], ...]] = None,
 ) -> tuple[int, int]:
     """
     Select a guaranteed co-servable (src, dst) pair consistent with the chosen
@@ -130,42 +178,29 @@ def sample_trip_pair(
         interfloor_pairs (tuple[tuple[int, int], ...]): Co-servable non-lobby pairs.
         profile (TrafficProfile): Active traffic profile.
         building_type (Optional[str]): Optional BuildingMetadata.building_type hint.
+        up_from_lobby_pairs (Optional[tuple[tuple[int, int], ...]]): Upward lobby departures.
+        down_to_lobby_pairs (Optional[tuple[tuple[int, int], ...]]): Downward lobby arrivals.
     Output:
         tuple[int, int]: Selected co-servable (src, dst) pair with src != dst.
     """
     roll = rng.random()
+    up_lobby = up_from_lobby_pairs or from_lobby_pairs
+    down_lobby = down_to_lobby_pairs or to_lobby_pairs
 
-    if profile == TrafficProfile.MORNING_UP_PEAK:
-        # In residential buildings morning rush flows down to lobby; otherwise up from lobby
-        if building_type == BUILDING_TYPE_RESIDENTIAL:
-            preferred = to_lobby_pairs or from_lobby_pairs
-        else:
-            preferred = from_lobby_pairs
-        if preferred and roll < MORNING_PEAK_LOBBY_ORIGIN_PROB:
-            return rng.choice(preferred)
-        return rng.choice(interfloor_pairs or all_pairs)
-
-    if profile == TrafficProfile.EVENING_DOWN_PEAK:
-        if building_type == BUILDING_TYPE_RESIDENTIAL:
-            preferred = from_lobby_pairs or to_lobby_pairs
-        else:
-            preferred = to_lobby_pairs
-        if preferred and roll < EVENING_PEAK_LOBBY_DEST_PROB:
-            return rng.choice(preferred)
-        return rng.choice(interfloor_pairs or all_pairs)
+    if profile in (TrafficProfile.MORNING_UP_PEAK, TrafficProfile.EVENING_DOWN_PEAK):
+        is_morning = profile == TrafficProfile.MORNING_UP_PEAK
+        is_residential = building_type == BUILDING_TYPE_RESIDENTIAL
+        primary, fallback = (down_lobby, up_lobby) if (is_morning == is_residential) else (up_lobby, down_lobby)
+        prob = MORNING_PEAK_LOBBY_ORIGIN_PROB if is_morning else EVENING_PEAK_LOBBY_DEST_PROB
+        preferred = primary or fallback
+        return rng.choice(preferred) if (preferred and roll < prob) else rng.choice(interfloor_pairs or all_pairs)
 
     if profile == TrafficProfile.STRESS_TEST:
         lobby_pairs = from_lobby_pairs + to_lobby_pairs
-        if lobby_pairs and roll < STRESS_LOBBY_TRIP_PROB:
-            return rng.choice(lobby_pairs)
-        return rng.choice(all_pairs)
+        return rng.choice(lobby_pairs) if (lobby_pairs and roll < STRESS_LOBBY_TRIP_PROB) else rng.choice(all_pairs)
 
-    # MIXED profile: balanced lobby and inter-floor trips
-    if roll < MIXED_LOBBY_TRIP_PROB:
-        if rng.random() < MIXED_LOBBY_ORIGIN_SPLIT and from_lobby_pairs:
-            return rng.choice(from_lobby_pairs)
-        if to_lobby_pairs:
-            return rng.choice(to_lobby_pairs)
-        if from_lobby_pairs:
-            return rng.choice(from_lobby_pairs)
+    if roll < _resolve_mixed_lobby_prob(building_type):
+        picked = _pick_lobby_pair(rng, from_lobby_pairs, to_lobby_pairs)
+        if picked is not None:
+            return picked
     return rng.choice(interfloor_pairs or all_pairs)

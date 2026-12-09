@@ -5,16 +5,19 @@ from __future__ import annotations
 import csv
 import io
 import math
+import statistics
 from pathlib import Path
 from typing import Optional
 
 from src.constants import (
     CSV_DELIMITER,
     CSV_ENCODING,
+    CSV_LINE_TERMINATOR,
     CSV_NEWLINE,
+    LAST_INDEX,
     OUTPUT_CSV_HEADERS,
     P95_PERCENTILE_FRACTION,
-    SINGLE_PERSON_STEP,
+    UNIT_STEP,
     ZERO_FLOAT,
     ZERO_INT,
 )
@@ -30,6 +33,29 @@ from src.models import (
 from src.validation import ContractValidator
 
 
+def _distribution_stats(values: list[float]) -> tuple[float, float, float, float]:
+    """
+    Compute (mean, median, p95, max) for a non-empty list of durations in seconds.
+
+    Input:
+        values (list[float]): Non-empty list of passenger timing durations in seconds.
+    Output:
+        tuple[float, float, float, float]: (mean, median, p95, max) tuple.
+    """
+    ordered = sorted(values)
+    count = len(ordered)
+    p95_idx = min(
+        count - UNIT_STEP,
+        max(ZERO_INT, math.ceil(P95_PERCENTILE_FRACTION * count) - UNIT_STEP),
+    )
+    return (
+        sum(ordered) / count,
+        statistics.median(ordered),
+        ordered[p95_idx],
+        ordered[LAST_INDEX],
+    )
+
+
 class MetricsCollector:
     """
     Collects exact CONTRACT.md Section-12 output.csv rows (ASSIGN, PICKUP, DROPOFF),
@@ -43,7 +69,7 @@ class MetricsCollector:
 
     def __init__(self, algorithm_name: str) -> None:
         """
-        Initialize internal event logs and request timing trackers.
+        Initialize internal event logs and passenger-level timing trackers.
 
         Input:
             algorithm_name (str): Name of the allocation algorithm being simulated.
@@ -52,13 +78,6 @@ class MetricsCollector:
         """
         self._algorithm_name: str = algorithm_name
         self._output_rows: list[OutputRow] = []
-        self._assign_times: dict[str, float] = {}
-        self._pickup_times: dict[str, float] = {}
-        self._dropoff_times: dict[str, float] = {}
-        self._assigned_elevator: dict[str, str] = {}
-
-        # Passenger-level tracking across Section-9 retries. A passenger is
-        # identified by the request_id of their original call (the "root").
         self._root_assign_times: dict[str, float] = {}
         self._root_pickup_times: dict[str, float] = {}
         self._root_dropoff_times: dict[str, float] = {}
@@ -89,7 +108,7 @@ class MetricsCollector:
         Output:
             None.
         """
-        self._initial_request_count += SINGLE_PERSON_STEP
+        self._initial_request_count += UNIT_STEP
         self._root_assign_times[request.request_id] = request.time_s
         self._retry_to_root[request.request_id] = request.request_id
 
@@ -107,7 +126,7 @@ class MetricsCollector:
         Output:
             None.
         """
-        self._overflow_requeues += SINGLE_PERSON_STEP
+        self._overflow_requeues += UNIT_STEP
         self._retry_to_root[retry_request_id] = root_request_id
 
     def record_assign(self, request: Request, elevator_id: str) -> None:
@@ -120,8 +139,6 @@ class MetricsCollector:
         Output:
             None.
         """
-        self._assign_times[request.request_id] = request.time_s
-        self._assigned_elevator[request.request_id] = elevator_id
         self._last_event_time_s = max(self._last_event_time_s, request.time_s)
         self._output_rows.append(
             OutputRow(
@@ -151,7 +168,6 @@ class MetricsCollector:
         Output:
             None.
         """
-        self._pickup_times[request.request_id] = door_open_time_s
         root_id = self._retry_to_root.get(request.request_id, request.request_id)
         self._root_pickup_times[root_id] = door_open_time_s
         self._root_elevator[root_id] = elevator_id
@@ -184,7 +200,6 @@ class MetricsCollector:
         Output:
             None.
         """
-        self._dropoff_times[request.request_id] = door_open_time_s
         root_id = self._retry_to_root.get(request.request_id, request.request_id)
         self._root_dropoff_times[root_id] = door_open_time_s
         self._last_event_time_s = max(self._last_event_time_s, door_open_time_s)
@@ -202,15 +217,8 @@ class MetricsCollector:
 
     def request_metrics(self) -> list[RequestMetrics]:
         """
-        Build passenger-level timing records for every delivered passenger.
-
-        A passenger whose car arrived full gets a new request_id on retry
-        (CONTRACT.md Section 9). Measuring each request_id on its own would
-        restart the clock at every retry and hide the time already spent
-        waiting. Here every record is keyed by the original request_id:
-        ASSIGN is the original call time, PICKUP and DROPOFF are those of the
-        leg that actually carried the passenger. Without retries this equals
-        the per-request_id calculation from output.csv.
+        Build passenger-level timing records for every delivered passenger,
+        attributing Section-9 retries back to the passenger's original ASSIGN time.
 
         Input:
             None.
@@ -240,8 +248,8 @@ class MetricsCollector:
         simulation_end_time_s: Optional[float] = None,
     ) -> SimulationSummary:
         """
-        Aggregate passenger-level waiting, ride, total journey, P95 and max KPIs.
-        For every passenger total = waiting + ride, so the averages add up too.
+        Aggregate passenger-level mean, median (P50), P95, and max KPIs across
+        waiting, ride, and total journey times (total = waiting + ride).
 
         Input:
             elevator_metrics (tuple[ElevatorMetrics, ...]): Per-elevator summaries.
@@ -249,9 +257,13 @@ class MetricsCollector:
         Output:
             SimulationSummary: Immutable aggregated simulation summary.
         """
+        end_t = (
+            simulation_end_time_s
+            if simulation_end_time_s is not None
+            else self._last_event_time_s
+        )
         completed = self.request_metrics()
-        count = len(completed)
-        if count == ZERO_INT:
+        if not completed:
             return SimulationSummary(
                 algorithm_name=self._algorithm_name,
                 total_requests=self._initial_request_count,
@@ -262,38 +274,23 @@ class MetricsCollector:
                 avg_total_time_s=ZERO_FLOAT,
                 p95_total_time_s=ZERO_FLOAT,
                 max_total_time_s=ZERO_FLOAT,
-                simulation_end_time_s=simulation_end_time_s
-                if simulation_end_time_s is not None
-                else self._last_event_time_s,
+                simulation_end_time_s=end_t,
                 elevator_metrics=elevator_metrics,
             )
 
-        wait_times = [m.waiting_time_s for m in completed]
-        ride_times = [m.ride_time_s for m in completed]
-        total_times = sorted(m.total_journey_time_s for m in completed)
-
-        p95_idx = min(
-            count - SINGLE_PERSON_STEP,
-            max(
-                ZERO_INT,
-                math.ceil(P95_PERCENTILE_FRACTION * count) - SINGLE_PERSON_STEP,
-            ),
-        )
-
+        avg_w, med_w, p95_w, max_w = _distribution_stats([m.waiting_time_s for m in completed])
+        avg_r, med_r, p95_r, max_r = _distribution_stats([m.ride_time_s for m in completed])
+        avg_t, med_t, p95_t, max_t = _distribution_stats([m.total_journey_time_s for m in completed])
         return SimulationSummary(
             algorithm_name=self._algorithm_name,
             total_requests=self._initial_request_count,
-            completed_requests=count,
+            completed_requests=len(completed),
             overflow_requeues=self._overflow_requeues,
-            avg_waiting_time_s=sum(wait_times) / count,
-            avg_ride_time_s=sum(ride_times) / count,
-            avg_total_time_s=sum(total_times) / count,
-            p95_total_time_s=total_times[p95_idx],
-            max_total_time_s=total_times[-1],
-            simulation_end_time_s=simulation_end_time_s
-            if simulation_end_time_s is not None
-            else self._last_event_time_s,
-            elevator_metrics=elevator_metrics,
+            avg_waiting_time_s=avg_w, avg_ride_time_s=avg_r, avg_total_time_s=avg_t,
+            median_waiting_time_s=med_w, median_ride_time_s=med_r, median_total_time_s=med_t,
+            p95_waiting_time_s=p95_w, p95_ride_time_s=p95_r, p95_total_time_s=p95_t,
+            max_waiting_time_s=max_w, max_ride_time_s=max_r, max_total_time_s=max_t,
+            simulation_end_time_s=end_t, elevator_metrics=elevator_metrics,
         )
 
     def export_output_csv(
@@ -301,6 +298,7 @@ class MetricsCollector:
         path: Path,
         config: Optional[SimulationConfig] = None,
         validate: bool = True,
+        validator: Optional[ContractValidator] = None,
     ) -> None:
         """
         Write output.csv in exact CONTRACT.md Section-12 format and optionally
@@ -310,18 +308,24 @@ class MetricsCollector:
             path (Path): Target file path for output.csv.
             config (Optional[SimulationConfig]): Optional building config for Rule #8 check.
             validate (bool): If True, validates written CSV via ContractValidator.
+            validator (Optional[ContractValidator]): Optional reusable validator instance.
         Output:
             None: Writes output.csv to disk.
         """
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("w", encoding=CSV_ENCODING, newline=CSV_NEWLINE) as csv_file:
-            writer = csv.writer(csv_file, delimiter=CSV_DELIMITER)
+            writer = csv.writer(
+                csv_file,
+                delimiter=CSV_DELIMITER,
+                lineterminator=CSV_LINE_TERMINATOR,
+            )
             writer.writerow(OUTPUT_CSV_HEADERS)
             for row in self._output_rows:
                 writer.writerow(row.to_csv_row())
 
         if validate:
-            ContractValidator().validate_output_csv(path, config=config)
+            active_validator = validator or ContractValidator()
+            active_validator.validate_output_csv(path, config=config)
 
     def to_csv_string(self) -> str:
         """
@@ -333,7 +337,11 @@ class MetricsCollector:
             str: Complete output.csv text with exact Section-12 header.
         """
         buffer = io.StringIO()
-        writer = csv.writer(buffer, delimiter=CSV_DELIMITER, lineterminator="\n")
+        writer = csv.writer(
+            buffer,
+            delimiter=CSV_DELIMITER,
+            lineterminator=CSV_LINE_TERMINATOR,
+        )
         writer.writerow(OUTPUT_CSV_HEADERS)
         for row in self._output_rows:
             writer.writerow(row.to_csv_row())

@@ -39,6 +39,25 @@ const FLOOR_COLORS = [
   "#C4B5FD", "#6EE7B7", "#FDA4AF", "#FB923C", "#E879F9",
 ];
 
+const CANVAS_LAYOUT = {
+  minWidth: 220,
+  minHeight: 260,
+  padTop: 30,
+  padBottom: 10,
+  labelColW: 42,
+  waitingColMaxW: 104,
+  waitingColMinW: 58,
+  waitingColRatio: 0.23,
+  exitColMaxW: 48,
+  exitColMinW: 30,
+  exitColRatio: 0.09,
+  minShaftsW: 76,
+  rightMargin: 8,
+  loadWarnThreshold: 0.7,
+  loadFullThreshold: 0.9,
+  doorActiveThreshold: 0.05,
+};
+
 function destinationColor(dstFloor) {
   const idx = Math.abs(dstFloor * 7 + 3) % FLOOR_COLORS.length;
   return FLOOR_COLORS[idx];
@@ -53,8 +72,8 @@ class BuildingRenderer {
   _resizeIfNeeded() {
     const rect = this.canvas.parentElement.getBoundingClientRect();
     const dpr = window.devicePixelRatio || 1;
-    const targetW = Math.max(220, Math.floor(rect.width));
-    const targetH = Math.max(260, Math.floor(rect.height));
+    const targetW = Math.max(CANVAS_LAYOUT.minWidth, Math.floor(rect.width));
+    const targetH = Math.max(CANVAS_LAYOUT.minHeight, Math.floor(rect.height));
     if (
       this.canvas.width !== Math.floor(targetW * dpr) ||
       this.canvas.height !== Math.floor(targetH * dpr)
@@ -64,6 +83,12 @@ class BuildingRenderer {
     }
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     return { width: targetW, height: targetH };
+  }
+
+  clear() {
+    const { width, height } = this._resizeIfNeeded();
+    this.ctx.fillStyle = CANVAS_THEME.stageBg;
+    this.ctx.fillRect(0, 0, width, height);
   }
 
   /**
@@ -81,13 +106,22 @@ class BuildingRenderer {
     const minFloor = building.min_floor;
     const maxFloor = building.max_floor;
     const totalFloors = Math.max(1, maxFloor - minFloor + 1);
-    const padTop = 30;
-    const padBottom = 10;
-    const labelColW = 42;
-    const waitingColW = Math.min(104, Math.max(58, width * 0.23));
-    const exitColW = Math.min(48, Math.max(30, width * 0.09));
+    const padTop = CANVAS_LAYOUT.padTop;
+    const padBottom = CANVAS_LAYOUT.padBottom;
+    const labelColW = CANVAS_LAYOUT.labelColW;
+    const waitingColW = Math.min(
+      CANVAS_LAYOUT.waitingColMaxW,
+      Math.max(CANVAS_LAYOUT.waitingColMinW, width * CANVAS_LAYOUT.waitingColRatio)
+    );
+    const exitColW = Math.min(
+      CANVAS_LAYOUT.exitColMaxW,
+      Math.max(CANVAS_LAYOUT.exitColMinW, width * CANVAS_LAYOUT.exitColRatio)
+    );
     const shaftsX = labelColW + waitingColW;
-    const shaftsW = Math.max(76, width - shaftsX - exitColW - 8);
+    const shaftsW = Math.max(
+      CANVAS_LAYOUT.minShaftsW,
+      width - shaftsX - exitColW - CANVAS_LAYOUT.rightMargin
+    );
 
     const floorH = (height - padTop - padBottom) / totalFloors;
     const floorToY = (fl) => height - padBottom - (fl - minFloor + 1) * floorH;
@@ -221,13 +255,15 @@ class BuildingRenderer {
       const carX = sx + 2;
       const carW = Math.max(4, sw - 4);
 
-      const loadRatio = car.persons / Math.max(1, car.spec.max_persons);
+      const paxRatio = car.persons / Math.max(1, car.spec.max_persons);
+      const weightRatio = car.loadKg / Math.max(1, car.spec.max_weight_kg);
+      const loadRatio = Math.max(paxRatio, weightRatio);
       let frameColor = CANVAS_THEME.carIdle;
-      if (car.doorOpenRatio > 0.05) {
+      if (car.doorOpenRatio > CANVAS_LAYOUT.doorActiveThreshold) {
         frameColor = CANVAS_THEME.carBoarding;
-      } else if (loadRatio >= 0.9) {
+      } else if (loadRatio >= CANVAS_LAYOUT.loadFullThreshold) {
         frameColor = CANVAS_THEME.carFull;
-      } else if (loadRatio > 0.7) {
+      } else if (loadRatio > CANVAS_LAYOUT.loadWarnThreshold) {
         frameColor = CANVAS_THEME.carWarn;
       } else if (car.status === "MOVING") {
         frameColor = CANVAS_THEME.carMoving;

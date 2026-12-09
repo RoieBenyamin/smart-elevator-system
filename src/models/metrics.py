@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from src.constants import ZERO_FLOAT
+
 
 @dataclass(frozen=True)
 class RequestMetrics:
@@ -120,6 +122,13 @@ class SimulationSummary:
         max_total_time_s (float): Worst-case total journey time.
         simulation_end_time_s (float): Timestamp of the final simulation event.
         elevator_metrics (tuple[ElevatorMetrics, ...]): Per-car utilization metrics.
+        median_waiting_time_s (float): Median (P50) waiting time across passengers.
+        median_ride_time_s (float): Median (P50) ride time across passengers.
+        median_total_time_s (float): Median (P50) total journey time across passengers.
+        p95_waiting_time_s (float): 95th-percentile waiting time.
+        p95_ride_time_s (float): 95th-percentile ride time.
+        max_waiting_time_s (float): Worst-case waiting time.
+        max_ride_time_s (float): Worst-case ride time.
     Output:
         SimulationSummary: Immutable aggregated simulation summary.
     """
@@ -135,6 +144,13 @@ class SimulationSummary:
     max_total_time_s: float
     simulation_end_time_s: float
     elevator_metrics: tuple[ElevatorMetrics, ...]
+    median_waiting_time_s: float = ZERO_FLOAT
+    median_ride_time_s: float = ZERO_FLOAT
+    median_total_time_s: float = ZERO_FLOAT
+    p95_waiting_time_s: float = ZERO_FLOAT
+    p95_ride_time_s: float = ZERO_FLOAT
+    max_waiting_time_s: float = ZERO_FLOAT
+    max_ride_time_s: float = ZERO_FLOAT
 
     def to_dict(self) -> dict[str, Any]:
         """
@@ -153,7 +169,14 @@ class SimulationSummary:
             "avg_waiting_time_s": self.avg_waiting_time_s,
             "avg_ride_time_s": self.avg_ride_time_s,
             "avg_total_time_s": self.avg_total_time_s,
+            "median_waiting_time_s": self.median_waiting_time_s,
+            "median_ride_time_s": self.median_ride_time_s,
+            "median_total_time_s": self.median_total_time_s,
+            "p95_waiting_time_s": self.p95_waiting_time_s,
+            "p95_ride_time_s": self.p95_ride_time_s,
             "p95_total_time_s": self.p95_total_time_s,
+            "max_waiting_time_s": self.max_waiting_time_s,
+            "max_ride_time_s": self.max_ride_time_s,
             "max_total_time_s": self.max_total_time_s,
             "simulation_end_time_s": self.simulation_end_time_s,
             "elevator_metrics": [m.to_dict() for m in self.elevator_metrics],

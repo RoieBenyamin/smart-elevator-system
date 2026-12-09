@@ -1,6 +1,7 @@
 """Strict contract validation tests covering JSON Schema, all 8 Section-13 rules, and CSVs."""
 
 import copy
+import json
 from pathlib import Path
 from typing import Any, Final
 
@@ -533,3 +534,94 @@ def test_requests_and_output_csv_validation(
             config=ariel_config,
         )
     assert exc_info.value.rule_number == RULE_REQUEST_VALID_AND_SERVABLE
+
+
+@pytest.mark.contract
+def test_strict_int_whole_floats_bom_and_corrupted_output_lifecycles(
+    validator: ContractValidator,
+    ariel_config: SimulationConfig,
+    example_config_dict: dict[str, Any],
+    tmp_path: Path,
+) -> None:
+    """
+    Verify whole-number floats fail as ContractValidationError (never bare ValueError
+    or wrong SemanticRuleError), UTF-8 BOM files load cleanly, same-time out-of-order
+    request_ids and underscore floats are rejected, and incomplete output.csv lifecycles fail.
+
+    Input:
+        validator (ContractValidator): Contract validator fixture.
+        ariel_config (SimulationConfig): Validated Ariel Tower configuration.
+        example_config_dict (dict[str, Any]): Raw Ariel Tower dictionary.
+        tmp_path (Path): Pytest temporary directory.
+    Output:
+        None: Raises AssertionError if any strict contract check fails.
+    """
+    # Whole-number float seed and lobby_floor rejected as ContractValidationError
+    float_seed_cfg = copy.deepcopy(example_config_dict)
+    float_seed_cfg["seed"] = 42.0
+    with pytest.raises(ContractValidationError):
+        validator.validate_config_dict(float_seed_cfg)
+
+    float_lobby_cfg = copy.deepcopy(example_config_dict)
+    float_lobby_cfg["building"]["metadata"]["lobby_floor"] = 0.0
+    with pytest.raises(ContractValidationError) as lobby_exc:
+        validator.validate_config_dict(float_lobby_cfg)
+    assert not isinstance(lobby_exc.value, SemanticRuleError)
+
+    # Empty request_id with config=None raises ContractValidationError (not ValueError)
+    with pytest.raises(ContractValidationError):
+        validator.validate_output_row(
+            {
+                "request_id": "",
+                "time_s": VALID_TIME_S,
+                "src": LOBBY_FLOOR,
+                "dst": EXPRESS_VALID_DEST,
+                "elevator_id": "E1",
+                "event": "ASSIGN",
+                "floor": LOBBY_FLOOR,
+            },
+            config=None,
+        )
+
+    # UTF-8 BOM JSON & CSV load cleanly
+    bom_cfg = tmp_path / "bom.config.json"
+    bom_cfg.write_text(json.dumps(example_config_dict), encoding="utf-8-sig")
+    assert validator.validate_config_file(bom_cfg).building.name == "Ariel Tower"
+
+    bom_req = tmp_path / "bom.requests.csv"
+    bom_req.write_text(
+        "request_id,time_s,src,dst\nR1,1.00,0,7\n", encoding="utf-8-sig"
+    )
+    assert len(validator.validate_requests_csv(bom_req, ariel_config)) == 1
+
+    # Underscore float & same-time out-of-order request_id rejected
+    bad_float_csv = tmp_path / "bad_float.csv"
+    bad_float_csv.write_text(
+        "request_id,time_s,src,dst\nR1,1_0.5,0,7\n", encoding=CSV_ENCODING
+    )
+    with pytest.raises(ContractValidationError):
+        validator.validate_requests_csv(bad_float_csv, ariel_config)
+
+    bad_tie_csv = tmp_path / "bad_tie.csv"
+    bad_tie_csv.write_text(
+        "request_id,time_s,src,dst\nR2,3.10,0,12\nR1,3.10,0,7\n",
+        encoding=CSV_ENCODING,
+    )
+    with pytest.raises(ContractValidationError):
+        validator.validate_requests_csv(bad_tie_csv, ariel_config)
+
+    # Incomplete or mismatched output.csv lifecycles rejected
+    bad_lifecycles = (
+        "request_id,time_s,src,dst,elevator_id,event,floor\nR1,5.00,0,7,E1,PICKUP,0\n",
+        "request_id,time_s,src,dst,elevator_id,event,floor\n"
+        "R1,1.00,0,7,E1,ASSIGN,0\nR1,5.00,0,7,E1,PICKUP,0\n",
+        "request_id,time_s,src,dst,elevator_id,event,floor\n"
+        "R1,10.00,0,7,E1,ASSIGN,0\nR1,5.00,0,7,E1,DROPOFF,7\n",
+        "request_id,time_s,src,dst,elevator_id,event,floor\n"
+        "R1,1.00,0,7,E1,ASSIGN,0\nR1,3.00,0,7,E1,PICKUP,0\nR1,9.00,0,8,E1,DROPOFF,8\n",
+    )
+    for idx, content in enumerate(bad_lifecycles):
+        bad_out = tmp_path / f"bad_life_{idx}.csv"
+        bad_out.write_text(content, encoding=CSV_ENCODING)
+        with pytest.raises(ContractValidationError):
+            validator.validate_output_csv(bad_out, ariel_config)
