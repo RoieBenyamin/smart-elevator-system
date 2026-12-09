@@ -18,7 +18,7 @@
       </div>
       <div class="brand-text">
         <h1>Smart Elevator Allocation System</h1>
-        <p class="subtitle">Destination Dispatch Optimizer • Exact Linear Kinematics • CONTRACT.md Verified</p>
+        <p class="subtitle">Real-Time Live WebSocket Simulator • Destination Dispatch • ESP32-S3 Ready</p>
       </div>
     </div>
 
@@ -140,11 +140,11 @@
             <option value="smart_dd">Smart Destination Dispatch (DD)</option>
             <option value="scan">SCAN (One-Way Sweep)</option>
             <option value="fcfs">FCFS (First Come, First Served)</option>
-            <option value="esp32">ESP32 Remote (WiFi HTTP)</option>
+            <option value="esp32">ESP32-S3 Remote (WiFi HTTP)</option>
           </select>
         </label>
         <label id="esp32-url-field" class="field hidden">
-          <span>ESP32 Base URL</span>
+          <span>ESP32-S3 Base URL</span>
           <input id="input-esp32-url" type="text" placeholder="http://192.168.1.50 or http://127.0.0.1:8081" value="http://127.0.0.1:8081" />
         </label>
         <div class="btn-stack">
@@ -152,14 +152,14 @@
             <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polygon points="6 4 20 12 6 20 6 4" />
             </svg>
-            <span>Run Simulation</span>
+            <span>Start Live Simulation</span>
           </button>
           <button id="btn-run-race" class="btn accent full-width">
             <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
               <line x1="4" y1="22" x2="4" y2="15" />
             </svg>
-            <span>Run 3-Way Algorithm Race</span>
+            <span>Start Live 3-Way Race</span>
           </button>
           <button id="btn-download-output" class="btn ghost full-width" disabled>
             <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -177,10 +177,16 @@
 
     <!-- Main Animation & Telemetry Stage -->
     <section class="stage-column">
-      <!-- Always-Visible Playback Controls Bar -->
+      <!-- Always-Visible Live Real-Time Transport Bar -->
       <div class="transport-bar card">
+        <div class="live-status-wrap">
+          <span id="live-badge" class="live-badge idle"><i class="live-dot"></i><span id="live-badge-text">IDLE</span></span>
+          <span class="live-clock-wrap">Sim Clock <strong id="time-current">0.00s</strong></span>
+          <span id="esp32-rtt-pill" class="esp32-rtt-pill hidden">ESP32 RTT: -- ms</span>
+        </div>
+
         <div class="transport-buttons">
-          <button id="btn-play-pause" class="btn primary icon-btn" title="Play / Pause" disabled>
+          <button id="btn-play-pause" class="btn primary icon-btn" title="Pause / Resume Live Stream" disabled>
             <svg id="icon-play" class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polygon points="6 4 20 12 6 20 6 4" />
             </svg>
@@ -188,29 +194,25 @@
               <rect x="6" y="4" width="4" height="16" />
               <rect x="14" y="4" width="4" height="16" />
             </svg>
-            <span id="label-play-pause">Play</span>
+            <span id="label-play-pause">Pause</span>
           </button>
-          <button id="btn-restart" class="btn secondary icon-btn" title="Restart to t=0" disabled>
+          <button id="btn-stop" class="btn danger icon-btn" title="Stop Live Simulation & Enable CSV Export" disabled>
             <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
-              <path d="M3 3v5h5" />
+              <rect x="5" y="5" width="14" height="14" rx="2" />
             </svg>
+            <span>Stop</span>
           </button>
-          <button id="btn-step-back" class="btn secondary icon-btn" title="Step -2s" disabled>−2s</button>
-          <button id="btn-step-fwd" class="btn secondary icon-btn" title="Step +2s" disabled>+2s</button>
         </div>
 
-        <div class="timeline-wrap">
-          <div class="timeline-labels">
-            <span id="time-current">0.00s</span>
-            <span id="time-total">/ 0.00s</span>
+        <div class="speed-pills-wrap" role="group" aria-label="Live simulation speed">
+          <span class="speed-pills-label">Speed</span>
+          <div id="speed-pills" class="speed-pills">
+            <button type="button" class="speed-pill active" data-speed="1">1x</button>
+            <button type="button" class="speed-pill" data-speed="2">2x</button>
+            <button type="button" class="speed-pill" data-speed="5">5x</button>
+            <button type="button" class="speed-pill" data-speed="10">10x</button>
+            <button type="button" class="speed-pill" data-speed="20">20x</button>
           </div>
-          <input id="timeline-scrubber" type="range" min="0" max="100" step="0.05" value="0" disabled />
-        </div>
-
-        <div class="speed-wrap">
-          <span class="speed-label">Speed <strong id="speed-display">4.0x</strong></span>
-          <input id="speed-slider" type="range" min="0.5" max="20" step="0.5" value="4" />
         </div>
       </div>
 
@@ -225,6 +227,19 @@
               <span><i class="dot door-open"></i> Doors Open</span>
               <span><i class="dot skipped"></i> Skipped</span>
             </div>
+          </div>
+          <div id="live-inject-bar" class="inject-bar">
+            <span class="inject-title">Live Call Injection</span>
+            <label class="inject-field">
+              <span>From</span>
+              <select id="inject-src" aria-label="From Floor"></select>
+            </label>
+            <span class="inject-arrow" aria-hidden="true">→</span>
+            <label class="inject-field">
+              <span>To</span>
+              <select id="inject-dst" aria-label="To Floor"></select>
+            </label>
+            <button id="btn-inject-call" type="button" class="btn accent compact-btn" disabled>Call Now</button>
           </div>
           <div class="canvas-container">
             <canvas id="single-canvas"></canvas>

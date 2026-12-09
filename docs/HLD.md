@@ -7,7 +7,7 @@ The design follows four principles:
 1. **Contract-First Interoperability**: Every component communicates exclusively using the data structures defined in [contracts/CONTRACT.md](../contracts/CONTRACT.md) (`SimulationConfig`, `Request`, `Response`, `ElevatorState`, `requests.csv`, `output.csv`). Any class-compatible algorithm or simulator can be swapped in without code changes.
 2. **Pluggable Allocation Strategy (PC & Hardware Parity)**: Allocation logic sits behind a single abstract interface (`AllocationAlgorithm`). Both in-process Python algorithms (`FCFS`, `SCAN`, `SmartDestinationDispatch`) and the remote microcontroller adapter (`ESP32RemoteAlgorithm`) implement this exact interface.
 3. **Deterministic Reproducibility**: the request generator and the simulator each create their own `random.Random(seed)`, so a given `(config.json, requests.csv, algorithm)` always produces the same `output.csv`. Both are seeded with the same `seed`, so the two streams are separate objects but not statistically independent. Boarding times are drawn from the simulator's stream in event order, so two algorithms run on the same requests do not see the same boarding time for the same passenger (see [RESULTS.md](RESULTS.md), section 6).
-4. **Separation of Physics, Simulation, and Presentation**: The simulation engine emits contract-exact discrete events (`output.csv`) and integer-floor `ElevatorState` snapshots; continuous sub-floor interpolation for the browser animation (`requestAnimationFrame`) lives only in the Web GUI layer.
+4. **True Live Real-Time Execution & Clean Presentation Separation**: `SimulationEngine` supports incremental live stepping (`step_until`, `inject_request`) driven over bidirectional WebSockets (`/ws/simulate`, `/ws/race`) so requests are allocated strictly when the live simulation clock reaches `request.time_s` (matching physical ESP32-S3 Serial logs in real time), while `LiveStreamInterpolator` interpolates 25 Hz telemetry smoothly to 60 FPS on the HTML5 Canvas.
 
 ---
 
@@ -39,16 +39,16 @@ flowchart LR
         ESPADAPT["ESP32RemoteAlgorithm (HTTP/JSON Adapter)"]
     end
 
-    subgraph Hardware["Edge Microcontroller (ESP32)"]
-        ESPHTTP["ESP32 WiFi REST Server (/init, /allocate, /state, /health)"]
+    subgraph Hardware["Edge Microcontroller (ESP32-S3)"]
+        ESPHTTP["ESP32-S3 WiFi REST Server (/init, /allocate, /state, /health)"]
         ESPCORE["C++ SmartDestinationDispatchAllocator"]
         MOCK["RunningESP32MockServer (PC Loopback Mode)"]
     end
 
-    subgraph Presentation["CLI & Animated Web GUI"]
+    subgraph Presentation["CLI & Live WebSocket Web GUI"]
         CLI["main.py CLI (generate, simulate, benchmark, web, esp32-mock)"]
-        API["FastAPI Backend (src/web/app.py)"]
-        UI["Canvas/SVG Web App + Algorithm Race"]
+        API["FastAPI Backend + WebSockets (/ws/simulate, /ws/race)"]
+        UI["Live 60 FPS Canvas SPA + Call Injection + 3-Way Race"]
     end
 
     CFG --> VAL
@@ -76,7 +76,7 @@ flowchart LR
     CLI --> MOCK
     BENCH --> ENG
     API <--> ENG
-    API <--> UI
+    API <-->|"WebSocket Live Frames & Controls"| UI
 ```
 
 ---
@@ -88,71 +88,80 @@ flowchart LR
 | **Contract & Validation** | `contracts/`, `src/models/`, `src/validation/` | Defines immutable domain models matching `$defs`, validates Draft 2020-12 JSON Schema (`additionalProperties: false`), enforces all 8 Section-13 semantic rules, and validates `requests.csv` / `output.csv`. |
 | **Deterministic Request Generator** | `src/generator/` | Generates repeatable traffic streams (`morning_up_peak`, `evening_down_peak`, `mixed`, `stress_test`) using `SimulationConfig` + `seed`, filtering strictly to co-servable `(src, dst)` pairs and sorting by `(time_s, request_id)`. |
 | **Physics Kinematics** | `src/physics/` | Computes exact travel durations (trapezoidal vs. triangular), minimum braking distances for mid-flight stops, and continuous position/velocity interpolation at any timestamp `t`. |
-| **Discrete-Event Simulator** | `src/simulator/` | Advances simulation clock via an event priority queue (`REQUEST_ARRIVAL`, `ELEVATOR_ARRIVAL`, `DOOR_OPENED`, `DWELL_COMPLETE`, `DOOR_CLOSED`), enforces capacity/weight with Section-9 retries, emits `ElevatorState` updates, records `output.csv`, and computes KPIs. |
+| **Discrete-Event & Live Simulator** | `src/simulator/` | Advances simulation clock via an event priority queue (`REQUEST_ARRIVAL`, `ELEVATOR_ARRIVAL`, `DOOR_OPENED`, `DWELL_COMPLETE`, `DOOR_CLOSED`) either in batch (`run()`) or incrementally in live real time (`initialize_live`, `step_until`, `inject_request`, `get_live_snapshot`), enforces capacity/weight with Section-9 retries, emits `ElevatorState` updates, records `output.csv`, and computes KPIs. |
 | **Allocation Algorithms** | `src/algorithms/` | Implements `AllocationAlgorithm` ABC with `FCFSAlgorithm`, `SCANAlgorithm`, and `SmartDestinationDispatchAlgorithm` (Minimum Marginal Cost Insertion + `BuildingMetadata` idle awareness). |
-| **ESP32 Bridge & Firmware** | `src/esp32/`, `firmware/` | Bridges the PC simulator to an ESP32 over WiFi HTTP/JSON using exact `CONTRACT.md` payloads; includes a lightweight C++ `SmartDestinationDispatchAllocator` on ESP32 and a local Python loopback mock server for hardware-free E2E testing. |
-| **Web Visualization GUI** | `src/web/` | FastAPI server + modern dark-themed HTML5 Canvas/SVG SPA providing animated car movement, sliding doors, passenger badges, playback controls, live KPIs, file upload/generation, ESP32 IP mode, `output.csv` download, and synchronized **Algorithm Race** mode. |
+| **ESP32-S3 Bridge & Firmware** | `src/esp32/`, `firmware/` | Bridges the PC simulator to an **ESP32-S3** (`esp32-s3-devkitc-1`, with `esp32dev` fallback) over WiFi HTTP/JSON using exact `CONTRACT.md` payloads; includes standalone C++ `SmartDestinationDispatchAllocator` on-chip (with RTT tracking) and a local Python loopback mock server for hardware-free E2E testing. |
+| **Live WebSocket Web GUI** | `src/web/` | FastAPI server + bidirectional WebSockets (`/ws/simulate`, `/ws/race`) + Carbon Graphite HTML5 Canvas SPA providing true live real-time car motion (`1x–20x`), `Pause/Resume/Stop`, mid-run **Live Call Injection**, sliding doors, passenger badges, live KPIs, ESP32-S3 RTT badge, `output.csv` download, and lockstep 3-way **Live Algorithm Race**. |
 | **CLI & Benchmarks** | `main.py`, `docs/RESULTS.md` | Unified command-line entry point for generating traffic, simulating single runs, launching the Web GUI, running the ESP32 mock server, and executing multi-seed benchmark suites. |
 
 ---
 
 ## 4. Runtime Sequence Diagrams
 
-### 4.1 Online Request Allocation & Closed-Loop State Sync
+### 4.1 Live Real-Time WebSocket Streaming & Online Allocation Sequence
 
 ```mermaid
 sequenceDiagram
-    participant Sim as SimulationEngine
-    participant Alg as AllocationAlgorithm (Local or ESP32)
-    participant Car as ElevatorCar
+    participant UI as Browser Web GUI (60 FPS Canvas)
+    participant WS as FastAPI LiveSession (/ws/simulate)
+    participant Sim as SimulationEngine (step_until)
+    participant Alg as AllocationAlgorithm (Local or ESP32-S3)
     participant Log as MetricsCollector
 
-    Sim->>Alg: initialize(SimulationConfig)
-    Note over Sim,Alg: All elevators start stationary at initial_floor (t=0)
+    UI->>WS: WS start (config, requests, algorithm, speed=1x)
+    WS->>Sim: initialize_live(requests)
+    Sim->>Alg: initialize(SimulationConfig) [POST /init on ESP32-S3]
+    WS-->>UI: started + initial t=0 frame
 
-    loop For each chronological Request r at t = r.time_s
-        Sim->>Alg: update_state(moving cars with int last_passed_floor)
-        Sim->>Alg: allocate(Request)
-        Alg->>Alg: Filter eligible cars (src, dst in floors) & evaluate cost
-        Alg-->>Sim: Response(request_id, elevator_id)
-        Sim->>Sim: Validate Rule #8 (elevator serves src & dst)
-        Sim->>Log: record_assign(r, elevator_id)
-        Sim->>Car: add_waiting_passenger(r)
-        Car-->>Sim: Schedule movement / arrival events
-        Sim->>Alg: update_state(assigned car ElevatorState)
+    loop Live 25 Hz clock tick (t += dt_wall * speed)
+        WS->>Sim: step_until(t) [worker thread]
+        opt Event at t_req <= t (scheduled or live-injected)
+            Sim->>Alg: update_state(moving cars) [POST /state]
+            Sim->>Alg: allocate(Request) [POST /allocate]
+            Alg-->>Sim: Response(request_id, elevator_id)
+            Sim->>Log: record_assign(r, elevator_id)
+        end
+        opt Car reaches stop floor f (DOOR_OPENED)
+            Sim->>Sim: _handle_door_opened (alight then board at f)
+            Sim->>Log: record_dropoff / record_pickup (t_open, f)
+            Sim->>Alg: update_state(ElevatorState) [POST /state]
+            opt Waiting passenger overflow (Section 9)
+                Sim->>Sim: Queue retry Request (base_id_retryK) at t_open
+            end
+        end
+        WS-->>UI: frame (cars, doors, waiting/riding/exiting, new_events, kpis, esp32_rtt_ms)
     end
 
-    Note over Car,Sim: Elevator reaches scheduled stop floor f
-    Car-->>Sim: DOOR_OPENED at t_open = t_arr + door_open_s
-    Sim->>Sim: _handle_door_opened (alight then board on Car at f)
-    Sim->>Log: record_dropoff / record_pickup (t=t_open, floor=f)
-    Sim->>Alg: update_state(ElevatorState with int floor, queue, persons, load_kg)
-    alt Waiting passenger cannot fit (capacity/weight full)
-        Sim->>Sim: Emit retry Request (base_id_retryK) queued at t_open
-        Sim->>Alg: allocate(RetryRequest)
+    opt User clicks Call Now mid-run
+        UI->>WS: inject_request (src, dst)
+        WS->>Sim: inject_request(src, dst) -> immediate allocate()
+        WS-->>UI: injected + updated live frame
     end
+
+    WS->>Sim: finalize_live() on completion or Stop
+    WS-->>UI: completed (full output_rows & summary for output.csv export)
 ```
 
-### 4.2 PC Simulator to ESP32 WiFi Protocol Topology
+### 4.2 PC Simulator to ESP32-S3 WiFi Protocol Topology
 
 ```mermaid
 flowchart LR
-    subgraph PC["Host PC (Python Simulator / Web GUI)"]
-        SIM["SimulationEngine"]
-        ADAPTER["ESP32RemoteAlgorithm (httpx)"]
+    subgraph PC["Host PC (Python Live Simulator / Web GUI)"]
+        SIM["SimulationEngine (Live Stepping)"]
+        ADAPTER["ESP32RemoteAlgorithm (httpx + RTT)"]
     end
 
-    subgraph LAN["Local WiFi Network (HTTP/1.1 JSON)"]
+    subgraph LAN["Local 2.4 GHz WiFi Network (HTTP/1.1 JSON)"]
         EP1["GET /health"]
         EP2["POST /init (SimulationConfig)"]
         EP3["POST /allocate (Request -> Response)"]
         EP4["POST /state (ElevatorState)"]
     end
 
-    subgraph MCU["ESP32 Microcontroller (Arduino / PlatformIO C++)"]
-        SRV["WebServer (Port 80)"]
+    subgraph MCU["ESP32-S3 Microcontroller (esp32-s3-devkitc-1, C++)"]
+        SRV["WebServer (Port 80 + Live Serial Logs)"]
         DD["SmartDestinationDispatchAllocator"]
-        STATE["Shadow Elevator Array (RAM)"]
+        STATE["Heap-Allocated Shadow Elevators (RAM)"]
     end
 
     SIM --> ADAPTER

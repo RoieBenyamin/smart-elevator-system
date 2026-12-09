@@ -23,7 +23,8 @@ SRS_REQUIRED_TOKENS: Final[tuple[str, ...]] = (
     "FR-1",
     "NFR-1",
     "UC-1",
-    "ESP32 Controller",
+    "ESP32-S3",
+    "WebSocket",
     "Use-Case",
 )
 
@@ -42,7 +43,8 @@ HLD_REQUIRED_TOKENS: Final[tuple[str, ...]] = (
     "```mermaid",
     "flowchart",
     "sequenceDiagram",
-    "ESP32",
+    "ESP32-S3",
+    "/ws/simulate",
     "SimulationEngine",
     "AllocationAlgorithm",
 )
@@ -55,6 +57,8 @@ LLD_REQUIRED_TOKENS: Final[tuple[str, ...]] = (
     "KinematicsEngine",
     "SmartDestinationDispatchAlgorithm",
     "ESP32RemoteAlgorithm",
+    "step_until",
+    "inject_request",
 )
 
 TESTING_REQUIRED_TOKENS: Final[tuple[str, ...]] = (
@@ -212,3 +216,25 @@ def test_relative_markdown_links_resolve_to_existing_files() -> None:
             assert resolved.exists(), (
                 f"Broken relative link '{target}' in {md_path.relative_to(PROJECT_ROOT)}"
             )
+
+
+@pytest.mark.unit
+def test_docs_contain_no_stale_esp32_c6_references() -> None:
+    """
+    Verify README.md, firmware/README.md, and every file in docs/ have migrated
+    cleanly to ESP32-S3 with zero stale ESP32-C6 references.
+
+    Input:
+        None.
+    Output:
+        None: Raises AssertionError if any stale ESP32-C6 token remains.
+    """
+    markdown_files: list[Path] = [
+        PROJECT_ROOT / "README.md",
+        PROJECT_ROOT / "firmware" / "README.md",
+    ] + [DOCS_DIR / name for name in REQUIRED_DESIGN_DOCS]
+    for md_path in markdown_files:
+        lower = md_path.read_text(encoding=CSV_ENCODING).lower()
+        assert "esp32-c6" not in lower and "esp32c6" not in lower, (
+            f"Stale ESP32-C6 reference found in {md_path.relative_to(PROJECT_ROOT)}"
+        )

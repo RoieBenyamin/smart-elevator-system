@@ -20,6 +20,7 @@ from src.constants import (
     ESP32_RETRY_BACKOFF_S,
     HTTP_STATUS_OK,
     INITIAL_RETRY_ATTEMPT,
+    MILLISECONDS_PER_SECOND,
     ZERO_FLOAT,
     ZERO_INT,
 )
@@ -103,6 +104,7 @@ class ESP32RemoteAlgorithm(AllocationAlgorithm):
         self._timeout_s: float = timeout_s
         self._max_retries: int = max(ZERO_INT, max_retries)
         self._protocol: ESP32Protocol = ESP32Protocol(validator=validator)
+        self._last_allocate_rtt_ms: Optional[float] = None
         self._client: httpx.Client = httpx.Client(
             base_url=self._base_url,
             timeout=self._timeout_s,
@@ -131,6 +133,18 @@ class ESP32RemoteAlgorithm(AllocationAlgorithm):
             str: Normalized HTTP URL without trailing slash.
         """
         return self._base_url
+
+    @property
+    def last_allocate_rtt_ms(self) -> Optional[float]:
+        """
+        Return the most recent POST /allocate round-trip latency in milliseconds.
+
+        Input:
+            None.
+        Output:
+            Optional[float]: Round-trip latency in ms, or None before first allocation.
+        """
+        return self._last_allocate_rtt_ms
 
     def close(self) -> None:
         """
@@ -266,12 +280,16 @@ class ESP32RemoteAlgorithm(AllocationAlgorithm):
                 "ESP32RemoteAlgorithm must be initialized before allocate()."
             )
         payload = self._protocol.serialize_request(request, self._config)
+        t_start = time.perf_counter()
         raw_response = self._request_json(
             "POST",
             ESP32_ENDPOINT_ALLOCATE,
             payload=payload,
             retryable=False,
         )
+        self._last_allocate_rtt_ms = (
+            time.perf_counter() - t_start
+        ) * MILLISECONDS_PER_SECOND
         try:
             return self._protocol.parse_response(
                 raw_response,

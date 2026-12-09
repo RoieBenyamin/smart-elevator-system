@@ -2,7 +2,7 @@
 
 End-to-End Smart Elevator Allocation System built for **Introduction to Software Engineering (OOP/OOD — Assignment 3, Ariel University)** by **Ilay** and **Roie**.
 
-The project delivers the complete engineering lifecycle: Software Requirements Specification ([docs/SRS.md](docs/SRS.md)) with Use-Case Diagram, formal online optimization formulation, High-Level and Low-Level Design, strict class JSON/CSV contract validation, a deterministic seeded traffic generator, an exact linear-kinematics discrete-event simulator, pluggable online allocation algorithms (FCFS, SCAN, and Smart Destination Dispatch), an animated 60 FPS Web GUI with a 3-way Algorithm Race, standalone C++ firmware for ESP32 / ESP32-C6 over WiFi HTTP/JSON (plus local PC loopback mock), reproducible multi-seed benchmarks, and a 94-test automated suite.
+The project delivers the complete engineering lifecycle: Software Requirements Specification ([docs/SRS.md](docs/SRS.md)) with Use-Case Diagram, formal online optimization formulation, High-Level and Low-Level Design, strict class JSON/CSV contract validation, a deterministic seeded traffic generator, an exact linear-kinematics discrete-event simulator with incremental live stepping, pluggable online allocation algorithms (FCFS, SCAN, and Smart Destination Dispatch), a **true live real-time WebSocket Web GUI** (with mid-run Call Injection and 3-Way Live Algorithm Race), standalone C++ firmware for **ESP32-S3** over WiFi HTTP/JSON (plus local PC loopback mock), reproducible multi-seed benchmarks, and a **99-test** automated suite.
 
 ---
 
@@ -17,10 +17,10 @@ The project delivers the complete engineering lifecycle: Software Requirements S
 | 5 | Real-time online Destination Dispatch algorithm vs. baselines | [src/algorithms/smart_dd.py](src/algorithms/smart_dd.py), [fcfs.py](src/algorithms/fcfs.py), [scan.py](src/algorithms/scan.py) |
 | 6 | Class-agreed JSON simulation parameters & strict validation | [contracts/CONTRACT.md](contracts/CONTRACT.md), [elevator-contract.schema.json](contracts/elevator-contract.schema.json), [src/validation/contract_validator.py](src/validation/contract_validator.py) |
 | 7 | Time-based `requests.csv` & deterministic auto-generator | [src/generator/request_generator.py](src/generator/request_generator.py) (`python main.py generate`) |
-| 8 | Discrete-event simulator + animated Web GUI | [src/simulator/engine.py](src/simulator/engine.py), [src/web/app.py](src/web/app.py), [src/web/static/](src/web/static/) (`python main.py web`) |
-| 9 | Dedicated standalone Testing Strategy + full pytest suite | [docs/TESTING.md](docs/TESTING.md) + `tests/` (**94 tests, 94% line coverage** of `src/`) |
+| 8 | Discrete-event live simulator + animated WebSocket GUI | [src/simulator/engine.py](src/simulator/engine.py), [src/web/live_session.py](src/web/live_session.py), [src/web/app.py](src/web/app.py), [src/web/static/](src/web/static/) (`python main.py web`) |
+| 9 | Dedicated standalone Testing Strategy + full pytest suite | [docs/TESTING.md](docs/TESTING.md) + `tests/` (**99 tests, 92% line coverage** of `src/`) |
 | 10 | `output.csv` (`ASSIGN`, `PICKUP`, `DROPOFF` at door-open) | [src/simulator/metrics_collector.py](src/simulator/metrics_collector.py) |
-| 11 | Smart DD in C++ for ESP32 + WiFi HTTP bridge & mock | [firmware/](firmware/), [firmware/README.md](firmware/README.md), [src/esp32/](src/esp32/) (`python main.py esp32-mock`) |
+| 11 | Smart DD in C++ for **ESP32-S3** + live WiFi HTTP bridge & mock | [firmware/](firmware/), [firmware/README.md](firmware/README.md), [src/esp32/](src/esp32/) (`python main.py esp32-mock`) |
 | 12 | Empirical benchmarks, comparative analysis & conclusions | [docs/RESULTS.md](docs/RESULTS.md), [src/simulator/benchmark.py](src/simulator/benchmark.py) (`python main.py benchmark`) |
 
 ---
@@ -39,12 +39,12 @@ Mean total journey time per passenger (`DROPOFF - ASSIGN`, anchored to each pass
 - **Zoned high-rise:** Consistent gains (`-6.5%` moderate, `-5.1%` to `-10.9%` peak) while cutting peak `morning_up_peak` full-car retries from `60` (FCFS) / `69` (SCAN) down to `6`.
 - **Single-car bottleneck (Ariel Tower):** Most trips can only use `E1`; Smart DD still improves directional peaks (`-6.3%` morning, `-4.5%` evening) and cuts morning retries almost in half (`36` vs `70`), while `mixed` traffic stays within `0.5%` of FCFS.
 - **Ablation:** Disabling hand-tuned heuristics (`smart_dd_pure`) changes macro-averages by `<= 0.1 s` (`62.5 s` vs `62.4 s` moderate), proving the gain comes from the simulated marginal-cost LOOK rollout itself.
-- **ESP32-C6 hardware verification:** Compiled cleanly with PlatformIO for both `esp32c6` (`RAM: 13.7%`, `Flash: 82.7%`) and `esp32dev` (`RAM: 15.4%`, `Flash: 76.3%`). Live WiFi testing on physical **ESP32-C6** hardware (commit `c09cb2e`) produced **byte-for-byte identical `output.csv`** to Python `smart_dd` on Ariel Tower (45 requests, 140 rows, 5 retries, SHA-256 `86390e62...66e12f5`) and **`0.25–1.03 ms`** on-chip `allocate()` latency (median `0.82 ms`) on the 4-car tower.
+- **ESP32-S3 firmware & live WiFi integration:** Compiled cleanly via PlatformIO for **`esp32s3`** (`esp32-s3-devkitc-1`: **RAM `14.6%`**, **Flash `28.9%`**, zero compiler warnings) and `esp32dev` fallback (`RAM: 15.4%`, `Flash: 76.3%`). Live WebSocket runs fire `POST /allocate` and `POST /state` strictly on the live simulation clock (surfacing live RTT in ms) so ESP32-S3 Serial Monitor logs match on-screen elevator motion in real time.
 
-Full tables (moderate & peak loads, ± std, Wait/Ride/Median/P95/Max, ablation, ESP32-C6 telemetry, limitations): [docs/RESULTS.md](docs/RESULTS.md).
+Full tables (moderate & peak loads, ± std, Wait/Ride/Median/P95/Max, ablation, ESP32-S3 build footprints, limitations): [docs/RESULTS.md](docs/RESULTS.md).
 
 ### Verification Scope & Limitations
-- **Automated CI vs. Physical ESP32 Hardware:** The C++ firmware in [firmware/](firmware/) compiles cleanly for both `esp32c6` and `esp32dev` and was verified live on physical **ESP32-C6** hardware over WiFi (see [docs/RESULTS.md, Section 5.1](docs/RESULTS.md#51-hardware-in-the-loop-verification-physical-esp32-c6)). Automated `pytest` / GitHub Actions runs test the HTTP/JSON protocol via `RunningESP32MockServer`.
+- **Automated CI vs. Physical ESP32-S3 Hardware:** The C++ firmware in [firmware/](firmware/) compiles cleanly with zero warnings for **`esp32s3`** (`esp32-s3-devkitc-1`, see [docs/RESULTS.md, Section 5.1](docs/RESULTS.md#51-embedded-firmware--esp32-s3-hardware-integration)). Automated `pytest` / GitHub Actions verify the full HTTP/JSON + live WebSocket bridge against `RunningESP32MockServer`.
 - Simulator modeling assumptions (fixed 75 kg passenger mass, no door reopening, etc.) are documented in [docs/OPTIMIZATION_PROBLEM.md, Section 6](docs/OPTIMIZATION_PROBLEM.md#6-modeling-assumptions-and-limitations).
 
 ---
@@ -97,15 +97,15 @@ python -m pip install -r requirements.txt
 
 All commands below assume the `.venv` virtual environment is active.
 
-### Option 1: Web GUI (Recommended)
+### Option 1: Live Real-Time Web GUI (Recommended)
 ```bash
 python main.py web --host 127.0.0.1 --port 8000
 ```
 Open **http://127.0.0.1:8000** in your browser *(press `Ctrl+C` in the terminal to stop the server)*:
-- **Single Simulation**: Choose from 3 validated presets (or upload custom `config.json` / `requests.csv`), select an algorithm (`smart_dd`, `smart_dd_pure`, `scan`, `fcfs`, or `esp32`), and watch smooth 60 FPS elevator motion, sliding doors, passenger destination badges, dual person+weight load gauges, live KPIs, and step-by-step event logs.
-- **3-Way Algorithm Race**: Click **Run 3-Way Algorithm Race** to watch **FCFS vs. SCAN vs. Smart Destination Dispatch** compete side-by-side on identical requests with a live KPI leaderboard.
-- **Live Traffic Generator**: Generate deterministic workloads across any traffic profile (`morning_up_peak`, `evening_down_peak`, `mixed`, `stress_test`) with configurable count, duration, and seed.
-- **Contract CSV Export**: Download `CONTRACT.md`-compliant `requests.csv` and Section-12 `output.csv` files directly from the UI.
+- **True Live Real-Time Single Simulation (`/ws/simulate`)**: Select from 3 validated presets (or upload custom `config.json` / `requests.csv`), pick an algorithm (`smart_dd`, `scan`, `fcfs`, or `esp32` for **ESP32-S3**), and click **Start Live Simulation**. Requests are allocated strictly when the live simulation clock reaches `request.time_s` (default **`1x` true real time**, switchable to `2x / 5x / 10x / 20x`, with `Pause / Resume / Stop`).
+- **Live Call Injection**: Mid-simulation, choose `From Floor` → `To Floor` and click **Call Now** to inject a brand-new passenger live — immediately invoking `algorithm.allocate()` (including on physical **ESP32-S3** hardware over WiFi!) and appending live events to the Event Log and `output.csv`.
+- **Live 3-Way Algorithm Race (`/ws/race`)**: Click **Start Live 3-Way Race** to watch **FCFS vs. SCAN vs. Smart Destination Dispatch** step in lockstep in real time side-by-side with a dynamically updating KPI leaderboard.
+- **Contract CSV Export**: Download `CONTRACT.md`-compliant `requests.csv` and Section-12 `output.csv` directly once a live run completes or is stopped.
 
 ### Option 2: Command-Line Interface (CLI)
 
@@ -129,7 +129,7 @@ Defaults: `--count 80 --duration 720` (moderate load) and seeds `1..20`. Use `--
 
 > **CLI Help Tip:** Run `python main.py --help` or `python main.py <command> --help` to inspect every flag and default value.
 
-### Option 3: ESP32 Integration (Local Mock & Physical Hardware)
+### Option 3: ESP32-S3 Integration (Local Mock & Physical Hardware)
 
 Make sure `output/requests.csv` has been generated first (**Option 2, Step 1**), and ensure **both terminals have `.venv` activated**.
 
@@ -143,17 +143,17 @@ python main.py esp32-mock --host 127.0.0.1 --port 8081
 python main.py simulate --config contracts/examples/example.config.json --requests output/requests.csv --output output/esp32_output.csv --algorithm esp32 --esp32-url http://127.0.0.1:8081
 ```
 
-- **Connect via Web GUI**: With Terminal 1 running, launch the Web GUI (`python main.py web`), select **ESP32 Remote (WiFi HTTP)**, enter `http://127.0.0.1:8081`, and click **Run Simulation**.
-- **Connect to Physical ESP32 Hardware**: Copy `firmware/include/secrets.h.example` to gitignored `firmware/include/secrets.h`, flash `firmware/` onto your ESP32-C6 or ESP32 board, read its WiFi IP from the Serial Monitor (see [firmware/README.md](firmware/README.md)), and pass `--esp32-url http://<ESP32_IP>` in CLI or the Web GUI.
+- **Connect via Live Web GUI**: With Terminal 1 running (or a physical ESP32-S3 on WiFi), launch the Web GUI (`python main.py web`), select **ESP32-S3 Remote (WiFi HTTP)**, enter `http://127.0.0.1:8081` (or `http://<ESP32_IP>`), and click **Start Live Simulation** to see live allocations, Call Injection, and real-time RTT in ms.
+- **Connect to Physical ESP32-S3 Hardware**: Copy `firmware/include/secrets.h.example` to gitignored `firmware/include/secrets.h`, flash `firmware/` onto your **ESP32-S3** (`pio run -e esp32s3 -t upload`), read its WiFi IP from the Serial Monitor (see [firmware/README.md](firmware/README.md)), and pass `--esp32-url http://<ESP32_IP>` in CLI or the Web GUI.
 
 ### Option 4: Automated Test Suite
 
-Run the full test suite (**94 tests, 0 failures, 0 warnings**):
+Run the full test suite (**99 tests, 0 failures, 0 warnings**):
 ```bash
 python -m pytest -v
 ```
 
-With line coverage (**94%** across `src/`):
+With line coverage (**92%** across `src/`):
 ```bash
 python -m pytest --cov=src
 ```
@@ -186,30 +186,30 @@ smart-elevator-system/
 ├── docs/
 │   ├── SRS.md                           # Software Requirements Specification & Mermaid Use-Case Diagram
 │   ├── OPTIMIZATION_PROBLEM.md          # Formal online Destination Dispatch problem definition
-│   ├── HLD.md                           # High-Level Design & Mermaid architecture/sequence diagrams
-│   ├── LLD.md                           # Low-Level Design, class diagrams & car state machine
-│   ├── TESTING.md                       # Standalone Testing Strategy & 94-test traceability matrix
-│   └── RESULTS.md                       # 20-seed empirical benchmarks, ablation, ESP32 telemetry & conclusions
-├── firmware/                            # ESP32-C6 / ESP32 C++ PlatformIO & Arduino Smart DD firmware
-│   ├── platformio.ini                   # Dual-board build (esp32c6 default, esp32dev) & ArduinoJson config
-│   ├── README.md                        # Safe secrets.h WiFi setup, flashing, REST API & troubleshooting
+│   ├── HLD.md                           # High-Level Design & live WebSocket / ESP32-S3 architecture diagrams
+│   ├── LLD.md                           # Low-Level Design, class diagrams, live stepping API & car state machine
+│   ├── TESTING.md                       # Standalone Testing Strategy & 99-test traceability matrix
+│   └── RESULTS.md                       # 20-seed empirical benchmarks, ablation, ESP32-S3 footprints & conclusions
+├── firmware/                            # ESP32-S3 (default) / ESP32 C++ PlatformIO & Arduino Smart DD firmware
+│   ├── platformio.ini                   # ESP32-S3 default build (esp32-s3-devkitc-1), esp32dev fallback & ArduinoJson
+│   ├── README.md                        # Safe secrets.h WiFi setup, UART vs USB port guide, flashing & REST API
 │   ├── include/                         # config.h, secrets.h.example, models.h, kinematics.h, smart_dd.h
-│   └── src/                             # smart_dd.cpp, main.cpp (REST server + Serial self-test)
+│   └── src/                             # smart_dd.cpp, main.cpp (REST server + live Serial logs & self-test)
 ├── src/
 │   ├── constants.py                     # Centralized UPPER_SNAKE_CASE constants (zero magic numbers)
 │   ├── models/                          # Domain dataclasses (building, events, floor_set, metrics, presets)
 │   ├── validation/                      # Draft 2020-12 Schema + all 8 Section-13 rules & CSV validator
 │   ├── physics/                         # Exact trapezoidal/triangular KinematicsEngine
 │   ├── generator/                       # Seeded deterministic RequestGenerator & 4 traffic profiles
-│   ├── simulator/                       # SimulationEngine, ElevatorCar, EventQueue, Metrics & BenchmarkRunner
+│   ├── simulator/                       # SimulationEngine (batch & live stepping), ElevatorCar, EventQueue, Benchmark
 │   ├── algorithms/                      # Strategy Pattern: FCFS, SCAN, Smart DD, Pure DD & AlgorithmFactory
-│   ├── esp32/                           # ESP32Protocol, ESP32RemoteAlgorithm & RunningESP32MockServer
-│   └── web/                             # FastAPI backend (_WebAPIController) + 60 FPS Canvas/SVG SPA
+│   ├── esp32/                           # ESP32Protocol, ESP32RemoteAlgorithm (with RTT) & RunningESP32MockServer
+│   └── web/                             # FastAPI REST + WebSocket live sessions (live_session.py) + 60 FPS Canvas SPA
 └── tests/
     ├── conftest.py                      # Shared pytest fixtures (example config dict, paths)
     ├── unit/                            # Models, validation, kinematics, generator, allocators, docs, AST audit
-    ├── integration/                     # Simulator, baselines, Smart DD superiority, edge cases & stress
-    └── e2e/                             # FastAPI Web API, CLI benchmark & live ESP32 HTTP loopback
+    ├── integration/                     # Simulator, live stepping/injection, baselines, Smart DD, edge cases & stress
+    └── e2e/                             # FastAPI REST + WebSocket live API, CLI benchmark & ESP32 HTTP loopback
 ```
 
 ---
@@ -219,8 +219,8 @@ smart-elevator-system/
 - [contracts/CONTRACT.md](contracts/CONTRACT.md) — Shared class JSON & CSV contract specification
 - [docs/SRS.md](docs/SRS.md) — Software Requirements Specification, FR/NFR catalog & Use-Case Diagram
 - [docs/OPTIMIZATION_PROBLEM.md](docs/OPTIMIZATION_PROBLEM.md) — Formal online Destination Dispatch problem & kinematic dynamics
-- [docs/HLD.md](docs/HLD.md) — High-Level Design (Simulator, Web GUI & ESP32 WiFi architecture)
-- [docs/LLD.md](docs/LLD.md) — Low-Level Design (Class diagrams, state machine, public APIs & invariants)
-- [docs/TESTING.md](docs/TESTING.md) — Standalone Testing Strategy & 94-test traceability matrix
-- [docs/RESULTS.md](docs/RESULTS.md) — Multi-seed empirical benchmarks, ESP32-C6 telemetry & conclusions
-- [firmware/README.md](firmware/README.md) — ESP32 firmware setup (`secrets.h`), flashing, REST API & troubleshooting
+- [docs/HLD.md](docs/HLD.md) — High-Level Design (Live WebSocket Simulator, Web GUI & ESP32-S3 WiFi architecture)
+- [docs/LLD.md](docs/LLD.md) — Low-Level Design (Class diagrams, live stepping API, WebSocket schemas & state machine)
+- [docs/TESTING.md](docs/TESTING.md) — Standalone Testing Strategy & 99-test traceability matrix
+- [docs/RESULTS.md](docs/RESULTS.md) — Multi-seed empirical benchmarks, ESP32-S3 build footprints & conclusions
+- [firmware/README.md](firmware/README.md) — ESP32-S3 firmware setup (`secrets.h`), UART/USB flashing, REST API & troubleshooting

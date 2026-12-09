@@ -15,9 +15,12 @@ from src.constants import (
     INITIAL_LOAD_KG,
     INITIAL_PASSENGER_COUNT,
     INITIAL_SIMULATION_TIME_S,
+    MAX_UNIT_FRACTION,
+    MIN_UNIT_FRACTION,
     SINGLE_PERSON_STEP,
     UNIT_STEP,
     ZERO_DISTANCE_FLOORS,
+    ZERO_FLOAT,
     ZERO_INT,
     ZERO_VELOCITY_FLOORS_PER_S,
 )
@@ -148,8 +151,10 @@ class ElevatorCar:
         self.leg_target_floor: int = config.initial_floor
         self.leg_initial_speed: float = ZERO_VELOCITY_FLOORS_PER_S
 
-        # Active dwell tracking (used while status == BOARDING_ALIGHTING)
+        # Active dwell & door-phase tracking (used for live snapshots)
         self.dwell_end_time_s: float = INITIAL_SIMULATION_TIME_S
+        self.door_phase_start_time_s: float = INITIAL_SIMULATION_TIME_S
+        self.door_phase_end_time_s: float = INITIAL_SIMULATION_TIME_S
 
         # O(1) stale event cancellation tokens
         self.motion_version: int = ZERO_INT
@@ -218,6 +223,39 @@ class ElevatorCar:
             self.persons + extra_persons <= self.config.max_persons
             and self.load_kg + extra_weight_kg
             <= self.config.max_weight_kg + FLOAT_TOLERANCE
+        )
+
+    def door_open_ratio_at(self, time_s: float) -> float:
+        """
+        Compute the normalized sliding-door openness ratio in [0.0, 1.0] at time_s.
+
+        Input:
+            time_s (float): Current simulation timestamp in seconds.
+        Output:
+            float: 0.0 (closed) to 1.0 (fully open).
+        """
+        if self.status == ElevatorStatus.BOARDING_ALIGHTING:
+            return MAX_UNIT_FRACTION
+        if self.status not in (
+            ElevatorStatus.DOOR_OPENING,
+            ElevatorStatus.DOOR_CLOSING,
+        ):
+            return MIN_UNIT_FRACTION
+        span = self.door_phase_end_time_s - self.door_phase_start_time_s
+        if span <= FLOAT_TOLERANCE:
+            return (
+                MAX_UNIT_FRACTION
+                if self.status == ElevatorStatus.DOOR_OPENING
+                else MIN_UNIT_FRACTION
+            )
+        frac = max(
+            MIN_UNIT_FRACTION,
+            min(MAX_UNIT_FRACTION, (time_s - self.door_phase_start_time_s) / span),
+        )
+        return (
+            frac
+            if self.status == ElevatorStatus.DOOR_OPENING
+            else max(ZERO_FLOAT, MAX_UNIT_FRACTION - frac)
         )
 
     def sample_at(self, time_s: float) -> MotionSample:

@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from enum import IntEnum
 from typing import Any, Optional
 
-from src.constants import UNIT_STEP, ZERO_INT
+from src.constants import FIRST_INDEX, UNIT_STEP, ZERO_INT
 
 
 class SimEventType(IntEnum):
@@ -120,6 +120,17 @@ class EventQueue:
             SimEvent: Next event to process.
         """
         return heapq.heappop(self._heap)
+
+    def peek(self) -> Optional[SimEvent]:
+        """
+        Inspect the earliest chronological SimEvent without removing it.
+
+        Input:
+            None.
+        Output:
+            Optional[SimEvent]: Earliest queued event, or None if queue is empty.
+        """
+        return self._heap[FIRST_INDEX] if self._heap else None
 
     def __bool__(self) -> bool:
         """

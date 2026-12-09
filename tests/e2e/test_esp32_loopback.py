@@ -153,6 +153,12 @@ def test_esp32_cpp_firmware_files_and_endpoints_present() -> None:
     )
     for route in ('"/health"', '"/init"', '"/allocate"', '"/state"'):
         assert route in main_cpp, f"Missing route {route} in firmware/src/main.cpp"
+    assert "ESP32-S3" in main_cpp
+
+    pio_ini = (FIRMWARE_DIR / "platformio.ini").read_text(encoding=CSV_ENCODING)
+    assert "default_envs = esp32s3" in pio_ini
+    assert "esp32-s3-devkitc-1" in pio_ini
+    assert "esp32c6" not in pio_ini.lower()
 
     smart_dd_cpp = (FIRMWARE_DIR / "src" / "smart_dd.cpp").read_text(
         encoding=CSV_ENCODING

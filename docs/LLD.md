@@ -217,10 +217,10 @@ classDiagram
 
     class EventQueue {
         -list~SimEvent~ _heap
-        -int _seq
-        +push(time_s: float, event_type: SimEventType, elevator_id: Optional~str~, passenger: Optional~PassengerRecord~, version: int) SimEvent
+        -int _next_seq
+        +push(time_s: float, event_type: SimEventType, elevator_id: Optional~str~, version: int, payload: Any) SimEvent
         +pop() SimEvent
-        +is_empty() bool
+        +peek() Optional~SimEvent~
     }
 
     class ElevatorCar {
@@ -234,6 +234,7 @@ classDiagram
         +int persons
         +float load_kg
         +can_board(extra_persons: int, extra_weight_kg: float) bool
+        +door_open_ratio_at(time_s: float) float
         +add_waiting_passenger(record: PassengerRecord) None
         +rebuild_stop_queue(time_s: float, defer_current_floor: bool) list~int~
         +start_leg(time_s: float, target_floor: int, start_pos: Optional~float~, initial_speed: float) float
@@ -262,6 +263,16 @@ classDiagram
         -SimulationConfig _config
         -ElevatorAllocatorProtocol _allocator
         -ContractValidator _validator
+        -Optional~_SimulationContext~ _live_ctx
+        +float current_time_s
+        +Optional~float~ next_event_time_s
+        +initialize_live(requests: list~Request~) None
+        +step_until(target_time_s: float) list~OutputRow~
+        +inject_request(src: int, dst: int, request_id: Optional~str~) Request
+        +drain_new_output_rows() list~OutputRow~
+        +get_live_snapshot() dict
+        +is_finished() bool
+        +finalize_live() SimulationResult
         +run(requests: list~Request~) SimulationResult
     }
 
@@ -326,12 +337,12 @@ stateDiagram-v2
   - `travel_time(distance_floors: float, max_speed: float, acceleration: float) -> float`: Exact trapezoidal ($d \ge v_{\max}^2 / a$) vs. triangular ($0 < d < v_{\max}^2 / a$) formula with strict `math.isfinite` and non-negative guards.
   - `travel_time_from_velocity(...) -> float`: Exact travel time when diverting mid-flight from non-zero `initial_speed` (rejecting physically impossible braking distances).
   - `sample_motion(..., initial_speed: float = 0.0) -> MotionSample`: Computes integer `last_passed_floor` for mid-flight `ElevatorState` snapshots (`Section 8`) and smooth kinematic interpolation parameters for the Web GUI.
-- **`SimulationEngine.run(requests: list[Request]) -> SimulationResult`**:
-  - Initializes a dedicated `random.Random(config.seed)` exclusively for boarding/alighting draws (`max(min, rng.gauss(mean, std))`).
-  - Validates every incoming `Request` (Rule #6) and every returned `Response` (Rule #8).
-  - Processes events chronologically using `EventQueue` (`(time_s, priority, seq_id)` min-heap).
-  - Before each `allocate(request)` call, emits fresh integer-floor `ElevatorState` updates for any `MOVING` car (`_emit_moving_car_states`).
-  - At `DOOR_OPENED` (`t_open = arrival_time + door_open_s`): alights all onboard passengers targeting `floor`, boards waiting passengers ordered by `(time_s, request_id)` while `max_persons` and `max_weight_kg` allow, logs all `DROPOFF` and `PICKUP` rows at `t_open`, queues deterministic Section-9 retries (`<base_id>_retry<k>`) up to the dynamic safety cap, and emits `ElevatorState` before retry allocation runs.
+- **`SimulationEngine` (Batch & Live Incremental API)**:
+  - `initialize_live(requests)` seeds an isolated `random.Random(config.seed)`, validates every incoming `Request` (Rule #6), initializes `allocator.initialize(config)`, and enqueues `REQUEST_ARRIVAL` events without calling `allocate()` early.
+  - `step_until(target_time_s)` pops and dispatches every `SimEvent` with `event.time_s <= target_time_s + FLOAT_TOLERANCE` in `(time_s, priority, seq_id)` order, returning only newly emitted `OutputRow` deltas.
+  - `inject_request(src, dst)` validates Rule #6, assigns a unique `LIVE_<N>` ID at `current_time_s`, and immediately invokes `allocator.allocate()` (including physical ESP32-S3 HTTP dispatch).
+  - `get_live_snapshot()` samples continuous car kinematics (`sample_at`), sliding door ratio (`door_open_ratio_at`), waiting/riding/exiting passengers, live KPIs, and optional `esp32_rtt_ms`.
+  - `finalize_live()` builds the immutable `SimulationResult`, and `run(requests)` delegates directly to `initialize_live()` + event-queue drain + `finalize_live()` so batch and live modes are 100% mathematically identical.
 
 ---
 
@@ -416,7 +427,9 @@ classDiagram
         -str _base_url
         -float _timeout_s
         -int _max_retries
+        -Optional~float~ _last_allocate_rtt_ms
         -httpx.Client _client
+        +Optional~float~ last_allocate_rtt_ms
         +health_check() dict
         +initialize(config: SimulationConfig) None
         +allocate(request: Request) Response
@@ -462,33 +475,41 @@ classDiagram
    - `ESP32Protocol` serializes exact `CONTRACT.md` JSON payloads (zero extra keys) to `POST /init`, `POST /allocate`, `POST /state`, and `GET /health`.
    - `ESP32RemoteAlgorithm` supports context-manager lifecycle (`__enter__`/`__exit__`/`close()`), retries idempotent calls, never retries non-idempotent `POST /allocate`, and raises `ESP32TransportError` on transport/HTTP/schema/Rule #8 errors.
    - `RunningESP32MockServer` (backed by `_MockESP32StateHolder` in `create_esp32_mock_app`) runs a local HTTP server exercising the full serialization/deserialization path deterministically without hardware.
-5. **ESP32 C++ Firmware (`firmware/`)**:
+5. **ESP32-S3 C++ Firmware (`firmware/`)**:
+   - `platformio.ini`: Defaults to `esp32s3` (`board = esp32-s3-devkitc-1`) with optional `esp32dev` fallback and documented native USB CDC flags.
    - `include/config.h` & `include/secrets.h.example` (gitignored `secrets.h`): Hardware constants, `MAX_HTTP_BODY_BYTES = 16384`, `LOOP_TASK_STACK_BYTES = 16384`, and safe WiFi credential injection.
    - `include/models.h`: Compact fixed-capacity C++ structs (`ElevatorSpec`, `ShadowElevator` with `departed_floor`, `RequestMsg`, `ResponseMsg`, `ElevatorStateMsg`).
    - `include/kinematics.h`: Inline `float travelTime(float distance_floors, float max_speed, float acceleration)` matching Python's exact trapezoidal/triangular formula.
    - `include/smart_dd.h` & `src/smart_dd.cpp`: `SmartDestinationDispatchAllocator` mirroring Python's exact LOOK rollout, `departed_floor`, two-pass reconciliation, and `FLOAT_TOLERANCE` tie-breaking; allocated once on the heap in `setup()` (~68 KB) with zero per-request heap fragmentation.
-   - `src/main.cpp`: `SET_LOOP_TASK_STACK_SIZE(LOOP_TASK_STACK_BYTES)`, WiFi connection, Serial IP & `micros()` telemetry, offline `TEST` self-test, JSON 404 handler, and `WebServer` routes (`GET /health`, `POST /init`, `POST /allocate`, `POST /state`) with strict type/range/Rule #1–#7 validation.
+   - `src/main.cpp`: `SET_LOOP_TASK_STACK_SIZE(LOOP_TASK_STACK_BYTES)`, WiFi connection, live `[ESP32-S3] INIT`, `[ESP32-S3] ALLOC ... (X us)`, and `[ESP32-S3] STATE` Serial Monitor logs, offline `TEST` self-test, JSON 404 handler, and `WebServer` routes (`GET /health`, `POST /init`, `POST /allocate`, `POST /state`) with strict type/range/Rule #1–#7 validation.
 
 ---
 
-## 5. Web Visualization Backend & Frontend (`src/web/`)
+## 5. Live WebSocket & REST Visualization Backend & Frontend (`src/web/`)
 
-### 5.1 FastAPI Endpoints (`src/web/app.py` via `_WebAPIController`)
+### 5.1 Live WebSocket Endpoints (`src/web/live_session.py`, `src/web/app.py`)
+
+| Protocol & Route | Client -> Server Messages | Server -> Client Messages | Purpose |
+|---|---|---|---|
+| `WS /ws/simulate` | `start` (`config`, `requests`, `algorithm`, `esp32_url`, `speed`), `pause`, `resume`, `stop`, `set_speed`, `inject_request` (`src`, `dst`) | `started`, 25 Hz `frame` (`sim_time_s`, `cars`, `waiting_by_floor`, `exiting_by_floor`, `new_events`, `kpis`, `esp32_rtt_ms`, `paused`, `speed`), `injected`, `completed` (full `result` for CSV export), `error` | True live real-time single simulation via `LiveSingleSession` (worker-thread `step_until` & live ESP32-S3 HTTP dispatch). |
+| `WS /ws/race` | `start` (`config`, `requests`, `algorithms`, `speed`), `pause`, `resume`, `stop`, `set_speed` | `started`, 25 Hz `race_frame` (`sim_time_s`, `runs`, live `leaderboard`), `race_completed`, `error` | Lockstep 3-way real-time live Algorithm Race (`FCFS` vs `SCAN` vs `Smart DD`) via `LiveRaceSession`. |
+
+### 5.2 FastAPI REST Endpoints (`src/web/app.py` via `_WebAPIController`)
 
 | Method & Route | Input | Output | Purpose |
 |---|---|---|---|
-| `GET /` | None | `index.html` | Serves the interactive single-page Web GUI. |
-| `GET /api/health` | None | JSON health, algorithms & max upload bytes | Backend readiness check. |
+| `GET /` | None | `index.html` | Serves the interactive single-page Live Web GUI. |
+| `GET /api/health` | None | JSON health, algorithms & profiles | Backend readiness check. |
 | `GET /api/presets` | None | JSON list of built-in validated configs | Loads `office_4car`, `ariel_tower`, and `skyline_zoned`. |
 | `POST /api/validate-config` | `{"config": SimulationConfig}` JSON wrapper | Validation status + building summary | Live contract validation feedback. |
-| `POST /api/upload-config` | Uploaded `config.json` multipart file (<= 2 MB) | Validated config + building summary | Custom building JSON upload & validation (BOM-safe). |
-| `POST /api/upload-requests` | Uploaded `requests.csv` (<= 2 MB) + `config_json` form field | Validated requests + CSV text | Custom `requests.csv` upload & Rule #6 validation (BOM-safe). |
-| `POST /api/generate-requests` | `config`, `profile`, `count` (1..5000), `duration_s` (0..86400), `seed` | Sorted requests + downloadable `requests.csv` | Deterministic on-demand traffic generation. |
-| `POST /api/simulate` | `config`, `requests` (<= 5000), `algorithm`, optional `esp32_url` | `output_rows`, `summary` KPIs, kinematic `trace_segments`, `output_csv` | Single-algorithm simulation run (`ESP32TransportError` -> HTTP `502`, local `RuntimeError` -> HTTP `422`). |
-| `POST /api/race` | `config`, `requests` (<= 5000), `algorithms` (`["fcfs","scan","smart_dd"]`) | Synchronized runs & leaderboard (`avg`, `median`, `p95`, `max`) | Powers side-by-side **Algorithm Race** mode. |
-| `POST /api/export-csv` | `{"output_rows": [...]}` (<= 20000 rows) | `text/csv` attachment (`output.csv`) | Exact `CONTRACT.md` Section-12 CSV download. |
+| `POST /api/upload-config` | Uploaded `config.json` multipart file (<= 5 MB) | Validated config + building summary | Custom building JSON upload & validation (BOM-safe). |
+| `POST /api/upload-requests` | Uploaded `requests.csv` (<= 5 MB) + `config_json` form field | Validated requests + CSV text | Custom `requests.csv` upload & Rule #6 validation (BOM-safe). |
+| `POST /api/generate-requests` | `config`, `profile`, `count` (1..2000), `duration_s` (0..86400), `seed` | Sorted requests + downloadable `requests.csv` | Deterministic on-demand traffic generation. |
+| `POST /api/simulate` | `config`, `requests` (<= 5000), `algorithm`, optional `esp32_url` | `output_rows`, `summary` KPIs, kinematic `trace_segments`, `output_csv` | Batch REST simulation endpoint (`ESP32TransportError` -> HTTP `502`, local `RuntimeError` -> HTTP `422`). |
+| `POST /api/race` | `config`, `requests` (<= 5000), `algorithms` (`["fcfs","scan","smart_dd"]`) | Synchronized runs & leaderboard (`avg`, `median`, `p95`, `max`) | Batch REST Algorithm Race endpoint. |
+| `POST /api/export-csv` | `{"output_rows": [...]}` (<= 20000 rows) | `text/csv` attachment (`output.csv`) | Exact `CONTRACT.md` Section-12 CSV download from live or REST runs. |
 
-### 5.2 Frontend Modular JS Architecture (`src/web/static/js/`)
-- `playback.js` (`SimulationTimeline`): Pre-indexes per-elevator segments and passenger lifecycles (including multi-retry chains `*_retryK` anchored to `root_assign_t`), performs O(log N) binary search (`findSegmentAt`) for kinematic sub-floor position (handling mid-flight `final_speed_floors_per_s > 0` continuity) and sliding door easing, and computes live Wait/Ride/Total/Completed/Retries KPIs at any simulation timestamp `t`.
-- `renderer.js` (`BuildingRenderer`): Uses hoisted `CANVAS_LAYOUT` constants to render multi-shaft building elevations (including negative basements and floor `0`), elevator cabins with smooth easing, animated sliding doors, dual person+weight load gauges, and waiting/riding/exiting passengers with destination badges.
-- `app.js` (`DashboardApp`): Manages single-run and synchronized 3-column **Algorithm Race** views, `requestAnimationFrame` 60 FPS playback (`Play/Pause`, speed `0.5x–20x`, timeline scrubber, `+/-2s` step), `AbortController` run locking and full state/canvas invalidation on config/traffic changes, safe JSON error parsing (`_parseJsonSafe`), config/CSV uploaders, inline traffic generator, ESP32 URL mode, and `output.csv` export (disabled in Race mode).
+### 5.3 Frontend Modular JS Architecture (`src/web/static/js/`)
+- `playback.js` (`LiveStreamInterpolator`, `SimulationTimeline`): `LiveStreamInterpolator` smoothly interpolates 25 Hz live WebSocket frames (`floor_pos + velocity * dt`, sliding `door_open_ratio`) to 60 FPS Canvas frames without ever executing future events ahead of the live clock.
+- `renderer.js` (`BuildingRenderer`): Uses hoisted `CANVAS_LAYOUT` constants and Carbon Graphite theme tokens to render multi-shaft building elevations (including negative basements and floor `0`), elevator cabins, animated sliding doors, dual person+weight load gauges, and waiting/riding/exiting passengers with destination badges.
+- `app.js` (`DashboardApp`): Manages live `/ws/simulate` and `/ws/race` WebSocket lifecycles (`LIVE` pulsing badge, real-time clock, `Pause/Resume/Stop`, speed pills `1x/2x/5x/10x/20x`, ESP32-S3 RTT badge), mid-run **Live Call Injection** (`From -> To` -> `Call Now`), progressive container-local Event Log (zero `scrollIntoView()`), live KPI cards & Race leaderboard, config/CSV uploaders, and Section-12 `output.csv` download upon completion or Stop.

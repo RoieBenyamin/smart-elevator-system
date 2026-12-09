@@ -3,16 +3,21 @@
 from __future__ import annotations
 
 import random
-from dataclasses import dataclass
-from typing import Optional
+from dataclasses import dataclass, field
+from typing import Any, Optional
 
 from src.constants import (
+    CSV_TIME_DECIMAL_PLACES,
     DEFAULT_PASSENGER_WEIGHT_KG,
     FLOAT_TOLERANCE,
     INITIAL_RETRY_ATTEMPT,
     INITIAL_SIMULATION_TIME_S,
     LAST_INDEX,
+    LIVE_EXIT_FADE_DURATION_S,
+    LIVE_REQUEST_ID_PREFIX,
     MAX_OVERFLOW_RETRIES,
+    MAX_UNIT_FRACTION,
+    MIN_UNIT_FRACTION,
     RETRY_REQUEST_ID_SUFFIX,
     RETRY_SAFETY_MULTIPLIER,
     SINGLE_PERSON_STEP,
@@ -93,6 +98,12 @@ class _SimulationContext:
     state_history: list[ElevatorState]
     used_request_ids: set[str]
     max_full_car_retries: int
+    sim_clock_s: float = INITIAL_SIMULATION_TIME_S
+    emitted_row_cursor: int = ZERO_INT
+    live_inject_seq: int = ZERO_INT
+    recent_dropoffs: list[tuple[float, str, int, int, str]] = field(
+        default_factory=list
+    )
 
 
 def _append_car_segment(
@@ -193,6 +204,7 @@ class SimulationEngine:
         self._config: SimulationConfig = config
         self._allocator: ElevatorAllocatorProtocol = allocator
         self._validator: ContractValidator = validator or ContractValidator()
+        self._live_ctx: Optional[_SimulationContext] = None
 
     @staticmethod
     def _sample_boarding_duration(
@@ -287,31 +299,296 @@ class SimulationEngine:
         elif event.event_type == SimEventType.DOOR_CLOSED:
             self._handle_door_closed(car, event.time_s, ctx)
 
-    def run(self, requests: list[Request]) -> SimulationResult:
+    def _require_live_ctx(self) -> _SimulationContext:
         """
-        Execute a full deterministic discrete-event simulation for all requests.
+        Return the active live _SimulationContext or raise if initialize_live()
+        has not been called yet.
 
         Input:
-            requests (list[Request]): Chronological list of passenger Requests.
+            None.
         Output:
-            SimulationResult: Complete output rows, KPI summary, animation trace, and states.
+            _SimulationContext: Active live simulation state container.
         """
-        ctx = self._prepare_context(requests)
+        if self._live_ctx is None:
+            raise RuntimeError(
+                "SimulationEngine live session not initialized. Call initialize_live() first."
+            )
+        return self._live_ctx
+
+    def initialize_live(self, requests: list[Request]) -> None:
+        """
+        Initialize an incremental live simulation session without running ahead
+        or calling allocate() on any future scheduled request.
+
+        Input:
+            requests (list[Request]): Optional pre-scheduled chronological Requests.
+        Output:
+            None: Prepares internal event queue, cars, RNG, and allocator.
+        """
+        self._live_ctx = self._prepare_context(requests)
         self._allocator.initialize(self._config)
-        sim_clock_s: float = INITIAL_SIMULATION_TIME_S
 
-        while ctx.event_queue:
-            event: SimEvent = ctx.event_queue.pop()
-            sim_clock_s = max(sim_clock_s, event.time_s)
+    @property
+    def current_time_s(self) -> float:
+        """
+        Return the current simulation clock timestamp in seconds.
+
+        Input:
+            None.
+        Output:
+            float: Current live simulation clock time_s.
+        """
+        return self._require_live_ctx().sim_clock_s
+
+    @property
+    def next_event_time_s(self) -> Optional[float]:
+        """
+        Peek at the earliest pending discrete event timestamp without popping it.
+
+        Input:
+            None.
+        Output:
+            Optional[float]: Next scheduled event timestamp, or None when finished.
+        """
+        next_ev = self._require_live_ctx().event_queue.peek()
+        return next_ev.time_s if next_ev is not None else None
+
+    def is_finished(self) -> bool:
+        """
+        Return True when no pending events remain in the live event queue.
+
+        Input:
+            None.
+        Output:
+            bool: True if all scheduled and injected requests have completed.
+        """
+        return not bool(self._require_live_ctx().event_queue)
+
+    def drain_new_output_rows(self) -> list[OutputRow]:
+        """
+        Return all OutputRow events emitted since the previous drain call.
+
+        Input:
+            None.
+        Output:
+            list[OutputRow]: Newly emitted ASSIGN/PICKUP/DROPOFF rows in order.
+        """
+        ctx = self._require_live_ctx()
+        rows = ctx.metrics.output_rows[ctx.emitted_row_cursor :]
+        ctx.emitted_row_cursor = len(ctx.metrics.output_rows)
+        return list(rows)
+
+    def step_until(self, target_time_s: float) -> list[OutputRow]:
+        """
+        Advance the live simulation incrementally up to target_time_s, firing
+        allocate() and state transitions strictly as each event's timestamp arrives.
+
+        Input:
+            target_time_s (float): Target simulation clock timestamp in seconds.
+        Output:
+            list[OutputRow]: Newly emitted OutputRow events during this step.
+        """
+        ctx = self._require_live_ctx()
+        horizon = max(ctx.sim_clock_s, target_time_s)
+        while True:
+            next_ev = ctx.event_queue.peek()
+            if next_ev is None or next_ev.time_s > horizon + FLOAT_TOLERANCE:
+                break
+            event = ctx.event_queue.pop()
+            ctx.sim_clock_s = max(ctx.sim_clock_s, event.time_s)
             self._dispatch_event(event, ctx)
+        ctx.sim_clock_s = max(ctx.sim_clock_s, horizon)
+        return self.drain_new_output_rows()
 
+    def inject_request(
+        self,
+        src: int,
+        dst: int,
+        request_id: Optional[str] = None,
+    ) -> Request:
+        """
+        Inject a brand-new live passenger call at the current sim_clock_s,
+        strictly validating Rule #6 and immediately triggering online allocation.
+
+        Input:
+            src (int): Origin floor integer.
+            dst (int): Destination floor integer (must differ from src and be co-servable).
+            request_id (Optional[str]): Optional custom unique request ID.
+        Output:
+            Request: The validated, newly injected Request object.
+        """
+        ctx = self._require_live_ctx()
+        if request_id is None:
+            ctx.live_inject_seq += UNIT_STEP
+            req_id = f"{LIVE_REQUEST_ID_PREFIX}{ctx.live_inject_seq}"
+            while req_id in ctx.used_request_ids:
+                ctx.live_inject_seq += UNIT_STEP
+                req_id = f"{LIVE_REQUEST_ID_PREFIX}{ctx.live_inject_seq}"
+        else:
+            req_id = request_id
+            if req_id in ctx.used_request_ids:
+                raise ContractValidationError(
+                    f"Duplicate live request_id '{req_id}'.",
+                    field_path="$.request_id",
+                )
+
+        arrival_t = round(ctx.sim_clock_s, CSV_TIME_DECIMAL_PLACES)
+        if arrival_t < ctx.sim_clock_s:
+            arrival_t = ctx.sim_clock_s
+        req = self._validator.validate_request(
+            {"request_id": req_id, "time_s": arrival_t, "src": src, "dst": dst},
+            self._config,
+        )
+        ctx.used_request_ids.add(req.request_id)
+        ctx.max_full_car_retries += RETRY_SAFETY_MULTIPLIER
+        ctx.metrics.register_initial_request(req)
+        ctx.event_queue.push(
+            time_s=req.time_s,
+            event_type=SimEventType.REQUEST_ARRIVAL,
+            payload=PassengerRecord(
+                request=req,
+                root_request_id=req.request_id,
+                retry_count=ZERO_INT,
+                weight_kg=DEFAULT_PASSENGER_WEIGHT_KG,
+            ),
+        )
+        while True:
+            next_ev = ctx.event_queue.peek()
+            if next_ev is None or next_ev.time_s > req.time_s + FLOAT_TOLERANCE:
+                break
+            event = ctx.event_queue.pop()
+            ctx.sim_clock_s = max(ctx.sim_clock_s, event.time_s)
+            self._dispatch_event(event, ctx)
+        return req
+
+    def _serialize_live_cars(
+        self,
+        ctx: _SimulationContext,
+        time_s: float,
+    ) -> tuple[list[dict[str, Any]], dict[str, list[dict[str, Any]]]]:
+        """
+        Serialize instantaneous car kinematics, door states, onboard passengers,
+        and per-floor waiting queues for live streaming frames.
+
+        Input:
+            ctx (_SimulationContext): Active live simulation context.
+            time_s (float): Current live simulation clock timestamp.
+        Output:
+            tuple[list[dict[str, Any]], dict[str, list[dict[str, Any]]]]:
+                (cars_payload, waiting_by_floor_payload).
+        """
+        cars_payload: list[dict[str, Any]] = []
+        waiting_by_floor: dict[str, list[dict[str, Any]]] = {}
+        for elev_cfg in self._config.building.elevators:
+            car = ctx.cars[elev_cfg.id]
+            sample = car.sample_at(time_s)
+            cars_payload.append(
+                {
+                    "id": car.elevator_id,
+                    "floor_pos": sample.position_floor,
+                    "velocity": sample.velocity_floors_per_s,
+                    "status": car.status.value,
+                    "door_open_ratio": car.door_open_ratio_at(time_s),
+                    "persons": car.persons,
+                    "load_kg": car.load_kg,
+                    "queue": list(car.stop_queue),
+                    "riding_passengers": [
+                        {
+                            "request_id": p.request.request_id,
+                            "src": p.request.src,
+                            "dst": p.request.dst,
+                            "elevator_id": car.elevator_id,
+                        }
+                        for p in car.onboard
+                    ],
+                }
+            )
+            for fl, waiters in car.waiting_by_floor.items():
+                bucket = waiting_by_floor.setdefault(str(fl), [])
+                for p in waiters:
+                    bucket.append(
+                        {
+                            "request_id": p.request.request_id,
+                            "src": p.request.src,
+                            "dst": p.request.dst,
+                            "elevator_id": car.elevator_id,
+                        }
+                    )
+        return cars_payload, waiting_by_floor
+
+    def get_live_snapshot(self) -> dict[str, Any]:
+        """
+        Capture a compact real-time state frame at current_time_s containing
+        continuous car positions, door states, waiting/riding/exiting passengers,
+        live KPIs, and optional ESP32 round-trip latency.
+
+        Input:
+            None.
+        Output:
+            dict[str, Any]: JSON-serializable real-time WebSocket frame payload.
+        """
+        ctx = self._require_live_ctx()
+        t_now = ctx.sim_clock_s
+        cars_payload, waiting_by_floor = self._serialize_live_cars(ctx, t_now)
+
+        # Prune expired exit fades and build exiting_by_floor map
+        active_exits: list[tuple[float, str, int, int, str]] = []
+        exiting_by_floor: dict[str, list[dict[str, Any]]] = {}
+        for drop_t, req_id, src, dst, elev_id in ctx.recent_dropoffs:
+            age = t_now - drop_t
+            if ZERO_FLOAT <= age <= LIVE_EXIT_FADE_DURATION_S:
+                active_exits.append((drop_t, req_id, src, dst, elev_id))
+                fade = max(
+                    MIN_UNIT_FRACTION,
+                    MAX_UNIT_FRACTION - (age / LIVE_EXIT_FADE_DURATION_S),
+                )
+                exiting_by_floor.setdefault(str(dst), []).append(
+                    {
+                        "request_id": req_id,
+                        "src": src,
+                        "dst": dst,
+                        "elevator_id": elev_id,
+                        "fade": fade,
+                    }
+                )
+        ctx.recent_dropoffs = active_exits
+
+        elev_metrics = tuple(
+            ctx.cars[e.id].to_metrics() for e in self._config.building.elevators
+        )
+        summary = ctx.metrics.compute_summary(
+            elevator_metrics=elev_metrics,
+            simulation_end_time_s=t_now,
+        )
+        return {
+            "sim_time_s": t_now,
+            "finished": not bool(ctx.event_queue),
+            "cars": cars_payload,
+            "waiting_by_floor": waiting_by_floor,
+            "exiting_by_floor": exiting_by_floor,
+            "kpis": summary.to_dict(),
+            "esp32_rtt_ms": getattr(self._allocator, "last_allocate_rtt_ms", None),
+        }
+
+    def finalize_live(self) -> SimulationResult:
+        """
+        Build the final immutable SimulationResult bundle (output_rows, KPI
+        summary, trace_segments, state_history, and output.csv text) from the
+        live simulation context.
+
+        Input:
+            None.
+        Output:
+            SimulationResult: Complete contract-compliant simulation artifact bundle.
+        """
+        ctx = self._require_live_ctx()
         elevator_metrics = tuple(
             ctx.cars[elev_cfg.id].to_metrics()
             for elev_cfg in self._config.building.elevators
         )
         summary = ctx.metrics.compute_summary(
             elevator_metrics=elevator_metrics,
-            simulation_end_time_s=sim_clock_s,
+            simulation_end_time_s=ctx.sim_clock_s,
         )
         return SimulationResult(
             output_rows=tuple(ctx.metrics.output_rows),
@@ -320,6 +597,24 @@ class SimulationEngine:
             state_history=tuple(ctx.state_history),
             output_csv_text=ctx.metrics.to_csv_string(),
         )
+
+    def run(self, requests: list[Request]) -> SimulationResult:
+        """
+        Execute a full deterministic discrete-event simulation for all requests
+        at full CPU speed using the exact same stepping engine as live mode.
+
+        Input:
+            requests (list[Request]): Chronological list of passenger Requests.
+        Output:
+            SimulationResult: Complete output rows, KPI summary, animation trace, and states.
+        """
+        self.initialize_live(requests)
+        ctx = self._require_live_ctx()
+        while ctx.event_queue:
+            event: SimEvent = ctx.event_queue.pop()
+            ctx.sim_clock_s = max(ctx.sim_clock_s, event.time_s)
+            self._dispatch_event(event, ctx)
+        return self.finalize_live()
 
     def _emit_state(
         self,
@@ -604,6 +899,8 @@ class SimulationEngine:
         """
         car.status = ElevatorStatus.DOOR_OPENING
         door_open_done_t = time_s + car.config.door_open_s
+        car.door_phase_start_time_s = time_s
+        car.door_phase_end_time_s = door_open_done_t
         _append_car_segment(
             ctx.trace_segments,
             car,
@@ -744,33 +1041,35 @@ class SimulationEngine:
 
         alighting = [p for p in car.onboard if p.request.dst == floor]
         car.onboard = [p for p in car.onboard if p.request.dst != floor]
-        for passenger in alighting:
+        for pax in alighting:
             car.served_passengers += SINGLE_PERSON_STEP
-            ctx.metrics.record_dropoff(passenger.request, car.elevator_id, time_s)
+            ctx.metrics.record_dropoff(pax.request, car.elevator_id, time_s)
+            ctx.recent_dropoffs.append(
+                (time_s, pax.request.request_id, pax.request.src, pax.request.dst, car.elevator_id)
+            )
             dwell_duration_s += self._sample_boarding_duration(ctx.rng, car.config.boarding_time_s)
 
         overflow_passengers: list[PassengerRecord] = []
-        for passenger in car.waiting_by_floor.pop(floor, []):
-            if car.can_board(SINGLE_PERSON_STEP, passenger.weight_kg):
-                car.onboard.append(passenger)
+        for pax in car.waiting_by_floor.pop(floor, []):
+            if car.can_board(SINGLE_PERSON_STEP, pax.weight_kg):
+                car.onboard.append(pax)
                 car.peak_persons = max(car.peak_persons, car.persons)
-                ctx.metrics.record_pickup(passenger.request, car.elevator_id, time_s)
+                ctx.metrics.record_pickup(pax.request, car.elevator_id, time_s)
                 dwell_duration_s += self._sample_boarding_duration(ctx.rng, car.config.boarding_time_s)
             else:
-                overflow_passengers.append(passenger)
+                overflow_passengers.append(pax)
 
         self._enqueue_overflow_retries(car, overflow_passengers, floor, time_s, ctx)
         car.dwell_end_time_s = time_s + dwell_duration_s
+        car.door_phase_start_time_s, car.door_phase_end_time_s = time_s, car.dwell_end_time_s
         car.dwell_version += VERSION_STEP
         _append_car_segment(
             ctx.trace_segments, car, time_s, car.dwell_end_time_s,
             float(floor), float(floor), ElevatorStatus.BOARDING_ALIGHTING,
         )
         ctx.event_queue.push(
-            time_s=car.dwell_end_time_s,
-            event_type=SimEventType.DWELL_COMPLETE,
-            elevator_id=car.elevator_id,
-            version=car.dwell_version,
+            time_s=car.dwell_end_time_s, event_type=SimEventType.DWELL_COMPLETE,
+            elevator_id=car.elevator_id, version=car.dwell_version,
         )
         car.rebuild_stop_queue(time_s, defer_current_floor=True)
         self._emit_state(car, time_s, ctx.state_history)
@@ -793,6 +1092,8 @@ class SimulationEngine:
         """
         car.status = ElevatorStatus.DOOR_CLOSING
         close_done_t = time_s + car.config.door_close_s
+        car.door_phase_start_time_s = time_s
+        car.door_phase_end_time_s = close_done_t
         _append_car_segment(
             ctx.trace_segments,
             car,

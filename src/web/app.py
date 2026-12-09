@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -35,6 +35,11 @@ from src.generator import RequestGenerator, TrafficProfile
 from src.models import OutputRow, Request, SimulationConfig
 from src.simulator import SimulationEngine, SimulationResult
 from src.validation import ContractValidationError, ContractValidator
+from src.web.live_session import (
+    LiveRaceSession,
+    LiveSingleSession,
+    serialize_simulation_result,
+)
 from src.web.presets import load_building_presets
 from src.web.schemas import (
     ExportCsvPayload,
@@ -63,53 +68,6 @@ def _requests_to_csv_text(requests: list[Request]) -> str:
     for req in ordered:
         writer.writerow(req.to_csv_row())
     return buffer.getvalue()
-
-
-def _serialize_simulation_result(
-    result: SimulationResult,
-    config: SimulationConfig,
-) -> dict[str, Any]:
-    """
-    Convert a SimulationResult into a JSON payload for the 60 FPS Web GUI.
-
-    Input:
-        result (SimulationResult): Completed simulation result bundle.
-        config (SimulationConfig): Active building configuration.
-    Output:
-        dict[str, Any]: Structured payload with summary, output_rows, trace_segments, and CSV.
-    """
-    return {
-        "algorithm": result.summary.algorithm_name,
-        "summary": result.summary.to_dict(),
-        "output_rows": [row.to_dict() for row in result.output_rows],
-        "trace_segments": [seg.to_dict() for seg in result.trace_segments],
-        "output_csv": result.output_csv_text,
-        "building": {
-            "name": config.building.name,
-            "floors": list(config.building.floors.sorted_floors()),
-            "min_floor": config.building.floors.min_floor,
-            "max_floor": config.building.floors.max_floor,
-            "lobby_floor": (
-                config.building.metadata.lobby_floor
-                if config.building.metadata is not None
-                else None
-            ),
-            "elevators": [
-                {
-                    "id": e.id,
-                    "floors": list(e.floors.sorted_floors()),
-                    "initial_floor": e.initial_floor,
-                    "max_persons": e.max_persons,
-                    "max_weight_kg": e.max_weight_kg,
-                    "max_speed_floors_per_s": e.max_speed_floors_per_s,
-                    "acceleration_floors_per_s2": e.acceleration_floors_per_s2,
-                    "door_open_s": e.door_open_s,
-                    "door_close_s": e.door_close_s,
-                }
-                for e in config.building.elevators
-            ],
-        },
-    }
 
 
 async def _read_bounded_upload(file: UploadFile, label: str) -> str:
@@ -402,7 +360,7 @@ class _WebAPIController:
         result = self._run_validated_sim(
             config, requests, payload.algorithm, esp32_url=payload.esp32_url
         )
-        return _serialize_simulation_result(result, config)
+        return serialize_simulation_result(result, config)
 
     def api_race(self, payload: RacePayload) -> dict[str, Any]:
         """
@@ -434,7 +392,7 @@ class _WebAPIController:
         for algo_name in unique_algos:
             result = self._run_validated_sim(config, requests, algo_name)
             s = result.summary
-            runs[s.algorithm_name] = _serialize_simulation_result(result, config)
+            runs[s.algorithm_name] = serialize_simulation_result(result, config)
             max_end_time_s = max(max_end_time_s, s.simulation_end_time_s)
             leaderboard.append(
                 {
@@ -491,6 +449,31 @@ class _WebAPIController:
         )
 
 
+    async def ws_simulate(self, websocket: WebSocket) -> None:
+        """
+        Handle a live real-time single-algorithm WebSocket session (/ws/simulate).
+
+        Input:
+            websocket (WebSocket): Incoming FastAPI WebSocket connection.
+        Output:
+            None.
+        """
+        await websocket.accept()
+        await LiveSingleSession(websocket, self._validator).run()
+
+    async def ws_race(self, websocket: WebSocket) -> None:
+        """
+        Handle a live real-time 3-Way Algorithm Race WebSocket session (/ws/race).
+
+        Input:
+            websocket (WebSocket): Incoming FastAPI WebSocket connection.
+        Output:
+            None.
+        """
+        await websocket.accept()
+        await LiveRaceSession(websocket, self._validator).run()
+
+
 def create_app() -> FastAPI:
     """
     Construct and configure the FastAPI application for the Smart Elevator Web GUI.
@@ -521,4 +504,6 @@ def create_app() -> FastAPI:
     app.add_api_route("/api/simulate", ctrl.api_simulate, methods=["POST"])
     app.add_api_route("/api/race", ctrl.api_race, methods=["POST"])
     app.add_api_route("/api/export-csv", ctrl.api_export_csv, methods=["POST"])
+    app.add_api_websocket_route("/ws/simulate", ctrl.ws_simulate)
+    app.add_api_websocket_route("/ws/race", ctrl.ws_race)
     return app

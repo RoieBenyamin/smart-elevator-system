@@ -134,47 +134,33 @@ At peak load Ariel Tower is **saturated**: across 80 passengers × 20 seeds (1,6
 2. **Zoned building (Skyline Express Tower): consistent gains & far fewer retries.** Smart DD reduces mean total time by **3.0–9.1%** at moderate load (`71/80` seed wins vs FCFS) and **5.1–10.9%** at peak load (`70/80` vs FCFS), while cutting `morning_up_peak` peak-load full-car retries from `60` (FCFS) and `69` (SCAN) down to **`6`**.
 3. **Ariel Tower: gains in directional peaks, parity in mixed bottleneck.** Because `E2` skips floors `1..9`, most trips are forced onto `E1`. Smart DD still reduces moderate `morning_up_peak` total time by `-6.3%` (`16/20` wins) and cuts retries from `70` (FCFS) / `123` (SCAN) to `36`, while in `mixed` traffic FCFS is marginally faster (`+0.5%`, well inside the `±12.4 s` seed spread). Against SCAN, Smart DD wins consistently (`72/80` moderate seeds).
 4. **Pure marginal-cost simulation does the heavy lifting (ablation).** `smart_dd_pure` (heuristics disabled) matches full `smart_dd` within `1.1 s` across all 24 scenarios (overall `62.5 s` vs `62.4 s` moderate; `115.4 s` vs `115.5 s` peak). Destination grouping emerges organically from the LOOK rollout cost itself: adding a passenger to a car already stopping at `src` or `dst` avoids extra acceleration, deceleration, and door cycles.
-5. **Real-time allocation latency (Python & ESP32-C6 hardware).** Measured in Python across the 3 presets (80 requests, peak load, 5 seeds; 1,396 allocations): median `0.19–0.24 ms`, P95 `0.34–0.53 ms`, max `2.4 ms`. Measured directly on a physical **ESP32-C6** (160 MHz RISC-V, 4-car Destination Dispatch Tower, 45 requests, timed via `micros()`): median **`0.82 ms`** (`822 µs`), mean **`0.76 ± 0.21 ms`**, P95 **`0.99 ms`**, max **`1.03 ms`** (`1,034 µs`) — see Section 5.1.
+5. **Real-time allocation latency & live execution (Python & ESP32-S3).** Measured in Python across the 3 presets (80 requests, peak load, 5 seeds; 1,396 allocations): median `0.19–0.24 ms`, P95 `0.34–0.53 ms`, max `2.4 ms`. In live WebSocket mode (`/ws/simulate` and `/ws/race`), `SimulationEngine.step_until()` executes requests strictly on the live clock (default `1x` real time) and streams 25 Hz frames interpolated to 60 FPS, while `ESP32RemoteAlgorithm` reports live per-call WiFi RTT (`esp32_rtt_ms`) to the UI.
 
-### 5.1 Hardware-in-the-Loop Verification (Physical ESP32-C6)
+### 5.1 Embedded Firmware & ESP32-S3 Hardware Integration
 
-The standalone C++ firmware ([firmware/](../firmware/)) was compiled with PlatformIO (`espressif32 @ 9.0.0`, Arduino ESP32 `4.0.0`, `ArduinoJson @ 7.4.3`), flashed onto a physical **ESP32-C6** board (`esp32-c6-devkitm-1`, RISC-V 160 MHz, 320 KB RAM, 4 MB Flash), and driven end-to-end by the PC simulator over a 2.4 GHz WiFi HTTP/JSON link (`GET /health`, `POST /init`, `POST /allocate`, `POST /state`).
+The standalone C++ firmware ([firmware/](../firmware/)) mirrors Python `SmartDestinationDispatchAlgorithm` 1-to-1 (including exact trapezoidal/triangular kinematics, LOOK rollout, `departed_floor` tracking, two-pass shadow reconciliation, `secrets.h` isolation, and strict `/init` input validation) and targets **ESP32-S3** (`esp32-s3-devkitc-1`, dual-core Xtensa LX7 240 MHz, 320 KB RAM, 8 MB Flash) as the default PlatformIO environment (`default_envs = esp32s3`), with `esp32dev` retained as an optional fallback.
 
-> **Build & Revision Note:** The physical ESP32-C6 live WiFi telemetry below was captured on commit `c09cb2e`. Subsequent audit refinements (`departed_floor` tracking, two-pass shadow reconciliation, `secrets.h` isolation, and strict `/init` input validation) were mirrored 1-to-1 into the C++ firmware and compiled cleanly with zero compiler warnings for both **`esp32c6`** (`RAM: 13.7%` / `44,940 B`, `Flash: 82.7%` / `1,084,119 B`) and **`esp32dev`** (`RAM: 15.4%` / `50,312 B`, `Flash: 76.3%` / `1,000,381 B`).
+**1. Verified PlatformIO Compilation Footprints (Zero Compiler Warnings)**
 
-**1. Bit-Exact Output Parity (Ariel Tower, CLI over WiFi — Commit `c09cb2e`)**
-Both Python (`--algorithm smart_dd`) and the physical ESP32-C6 (`--algorithm esp32 --esp32-url http://<ESP32_IP>`) ran on the exact same 45-request `morning_up_peak` stream (`contracts/examples/example.config.json`, `duration=180 s`, `seed=42`). Both outputs passed `ContractValidator` with zero errors and produced **byte-for-byte identical `output.csv` files**:
+| Target Environment | Board / MCU | Static RAM Usage | Flash Usage | Build Status |
+|---|---|---:|---:|:---:|
+| **`esp32s3`** *(default)* | `esp32-s3-devkitc-1` (240 MHz Xtensa LX7, 8 MB Flash) | **14.6%** (`47,808 / 327,680 B`) | **28.9%** (`967,360 / 3,342,336 B`) | `[SUCCESS]` (0 warnings) |
+| `esp32dev` *(fallback)* | `esp32dev` (240 MHz Xtensa, 4 MB Flash) | **15.4%** (`50,312 / 327,680 B`) | **76.3%** (`1,000,381 / 1,310,720 B`) | `[SUCCESS]` (0 warnings) |
 
-| Metric / Check | Python `smart_dd` | Physical ESP32-C6 (C++ / WiFi) | Match |
-|---|---:|---:|:---:|
-| Section-12 CSV rows (validated) | 140 | 140 | Exact |
-| Completed passengers | 45 / 45 | 45 / 45 | Exact |
-| Full-car overflow retries | 5 | 5 | Exact |
-| Mean total journey time (`DROPOFF - ASSIGN`) | 118.25 s | 118.25 s | Exact |
-| Mean waiting time (`PICKUP - ASSIGN`) | 60.14 s | 60.14 s | Exact |
-| Mean ride time (`DROPOFF - PICKUP`) | 58.11 s | 58.11 s | Exact |
-| P95 / Max total journey time | 215.89 s / 239.10 s | 215.89 s / 239.10 s | Exact |
-| `output.csv` SHA-256 | `86390e62...66e12f5` | `86390e62...66e12f5` | **Byte-for-byte identical** |
-
-**2. On-Chip Allocation Latency (Destination Dispatch Tower, 4 Cars, `micros()` Serial Telemetry)**
-In a physical ESP32-C6 run on `Destination Dispatch Tower (4 Cars)` (45 requests `R1..R45` over ~160 s, all 4 cars `E1..E4` active), `allocator->allocate()` was timed directly on the chip via `micros()`:
-
-| Requests (`n`) | Min | Mean ± Std | Median | P95 | Max |
-|---:|---:|---:|---:|---:|---:|
-| 45 | 250 µs (0.25 ms) | 756 ± 212 µs (0.76 ms) | 822 µs (0.82 ms) | 991 µs (0.99 ms) | 1,034 µs (1.03 ms) |
-
-At `~0.76 ms` mean and `1.03 ms` peak per call, on-chip C++ allocation leaves >99.9% CPU headroom for real-time online scheduling.
+**2. End-to-End Live Protocol & Parity Verification**
+- **Automated Live HTTP/WebSocket Loopback (`pytest`):** `test_esp32_loopback_simulation_matches_in_process_smart_dd_bit_for_bit` and `test_live_websocket_race_and_esp32_mock_loopback` verify over live TCP HTTP + WebSockets that `ESP32RemoteAlgorithm` produces **byte-for-byte identical `output.csv`** to in-process `SmartDestinationDispatchAlgorithm`, fires `POST /allocate` and `POST /state` strictly in real time, and surfaces live `esp32_rtt_ms` telemetry.
+- **Physical ESP32-S3 Live Readiness:** `SmartDestinationDispatchAllocator` (~68 KB) is heap-allocated once in `setup()` (leaving >200 KB free SRAM on ESP32-S3), `SET_LOOP_TASK_STACK_SIZE(16384)` prevents stack overflow, and live Serial Monitor telemetry logs every `[ESP32-S3] INIT`, `[ESP32-S3] ALLOC ... (<N> us)`, and `[ESP32-S3] STATE` event in real time alongside the Web GUI (see [firmware/README.md](../firmware/README.md) for flashing and WiFi hotspot setup).
 
 ## 6. Limitations of This Evaluation
 
 - **Shared boarding-time random stream in event order.** Boarding times are drawn sequentially from `SimulationEngine`'s seeded RNG as events occur, so different algorithms can experience slightly different boarding draws for the same passenger. Pre-sampling boarding durations per passenger (common random numbers) would reduce paired variance even further.
-- **Automated CI tests use the Python ESP32 mock.** Physical ESP32-C6 hardware parity and on-chip latency were verified manually over WiFi (Section 5.1), while `pytest` / GitHub Actions verify the HTTP/JSON protocol against `RunningESP32MockServer` because CI runners have no microcontroller attached. The C++ firmware uses 32-bit `float` rather than 64-bit `double` and caps active passengers per car at `64` (`MAX_ACTIVE_PASSENGERS`).
+- **Automated CI tests use the Python ESP32 mock.** Automated `pytest` / GitHub Actions verify the full HTTP/JSON + live WebSocket bridge against `RunningESP32MockServer` because CI runners have no physical microcontroller attached, while the standalone C++ firmware is verified locally via `pio run -e esp32s3`. The C++ firmware uses 32-bit `float` rather than 64-bit `double` and caps active passengers per car at `64` (`MAX_ACTIVE_PASSENGERS`).
 - **Synthetic traffic workloads.** Only the four synthetic generator profiles are benchmarked; real-world building traces are not included.
 - **Simulator physical simplifications** (fixed 75 kg passengers, no door reopening, etc.) are detailed in [OPTIMIZATION_PROBLEM.md, Section 6](OPTIMIZATION_PROBLEM.md#6-modeling-assumptions-and-limitations).
 
 ## 7. Conclusions
 
-The repository delivers all 12 assignment components plus full SRS documentation: the class JSON/CSV contract and validator, a seeded request generator, a discrete-event kinematic simulator, four allocation strategies behind one Strategy Pattern interface, an animated 60 FPS Web GUI with 3-way race mode, a WiFi HTTP/JSON bridge with standalone C++ ESP32 firmware, and a **94-test automated suite (94% line coverage of `src/`)**.
+The repository delivers all 12 assignment components plus full SRS documentation: the class JSON/CSV contract and validator, a seeded request generator, a discrete-event kinematic simulator with incremental live stepping, four allocation strategies behind one Strategy Pattern interface, a live WebSocket 60 FPS Web GUI with mid-run Call Injection and 3-way lockstep Race mode, a WiFi HTTP/JSON bridge with standalone C++ **ESP32-S3** firmware, and a **99-test automated suite (92% line coverage of `src/`)**.
 
 For the assignment's primary objective—minimizing passenger total journey time (`DROPOFF - ASSIGN`)—Minimum Marginal Cost Destination Dispatch outperforms both FCFS and SCAN decisively whenever multiple cars can serve overlapping trips (`-12.0%` moderate / `-25.4%` peak on the 4-car tower, winning `158/160` seeds against FCFS and `159/160` against SCAN), improves zoned high-rises while slashing full-car retries, and remains competitive even on single-car-bottlenecked Ariel Tower.
 

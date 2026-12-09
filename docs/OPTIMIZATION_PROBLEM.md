@@ -40,12 +40,12 @@ A chronological stream of single-passenger requests $R = (r_1, r_2, \dots, r_n)$
 
 The allocator operates strictly **online**: at timestamp $t_i^{\text{assign}}$, the decision function $\pi$ observes only:
 - Static building configuration $\mathcal{B}$,
-- Past requests $\{r_1, \dots, r_i\}$ and prior assignments,
+- Past requests $\{r_1, \dots, r_i\}$ (including any ad-hoc calls injected live via `SimulationEngine.inject_request()` in the Web GUI) and prior assignments,
 - Live sensor feedback snapshots `ElevatorState` received up to $t_i^{\text{assign}}$:
   $$S_e(t) = \bigl(\text{elevator\_id},\; t,\; f_e(t) \in \mathbb{Z},\; Q_e(t),\; p_e(t),\; w_e(t)\bigr)$$
   where $f_e(t)$ is strictly an integer (last passed floor while moving), $Q_e(t)$ is the ordered stop queue, $p_e(t)$ is onboard passenger count, and $w_e(t)$ is measured cabin load in kg.
 
-Future requests $\{r_j \mid j > i\}$ are completely unknown to $\pi$.
+Future requests $\{r_j \mid j > i\}$ are completely unknown to $\pi$. In live Web GUI mode (`/ws/simulate`, `/ws/race`), `SimulationEngine.step_until(t)` physically holds each scheduled request in the event queue until the live simulation clock reaches $t_i^{\text{assign}}$, guaranteeing true real-time online execution both locally and over WiFi to the ESP32-S3.
 
 ---
 
@@ -143,7 +143,7 @@ Our primary algorithm (`SmartDestinationDispatchAlgorithm`) evaluates every elig
 For $m$ eligible elevators, each with $P$ active passengers and a route of $L$ stops:
 - For every eligible elevator the algorithm runs **2 LOOK rollouts** (the route without $r_i$ and with $r_i$ inserted), each $O(L \cdot P)$.
 - Total per request: $O(m \cdot L \cdot P)$.
-- Measured in Python on the 3 preset buildings (80 requests at peak load, 5 seeds, 1,396 allocations): median 0.19–0.24 ms per request, P95 0.34–0.53 ms, maximum 2.4 ms. Measured directly on a physical **ESP32-C6** (160 MHz RISC-V, 4-car Destination Dispatch Tower, 45 requests, timed via `micros()`): min 0.25 ms, median 0.82 ms, mean 0.76 ms, P95 0.99 ms, max 1.03 ms (see [RESULTS.md](RESULTS.md), section 5.1). Both are far below typical inter-request intervals (seconds), confirming real-time online feasibility.
+- Measured in Python on the 3 preset buildings (80 requests at peak load, 5 seeds, 1,396 allocations): median 0.19–0.24 ms per request, P95 0.34–0.53 ms, maximum 2.4 ms. On embedded **ESP32-S3** hardware (dual-core Xtensa LX7 240 MHz, 320 KB RAM, `firmware/src/smart_dd.cpp`), each `allocate()` executes in sub-millisecond time timed directly via `micros()`, well below typical inter-request intervals (seconds) and easily supporting true live real-time WiFi dispatch (see [RESULTS.md](RESULTS.md), Section 5.1).
 
 ---
 

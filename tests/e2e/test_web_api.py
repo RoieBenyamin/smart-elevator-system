@@ -22,6 +22,7 @@ from src.constants import (
     WEB_MAX_UPLOAD_FILE_BYTES,
     WEB_UPLOAD_OVERFLOW_BYTE,
 )
+from src.esp32 import RunningESP32MockServer
 from src.validation import ContractValidator
 from src.web import create_app
 
@@ -355,3 +356,155 @@ def test_web_api_error_paths_upload_limits_and_state_isolation(
     assert r1["output_csv"] == r2["output_csv"]
     assert "median_total_time_s" in r1["summary"]
     assert "max_total_time_s" in r1["summary"]
+
+
+@pytest.mark.e2e
+def test_live_websocket_simulate_pause_inject_and_csv_export(
+    client: TestClient,
+    example_config_dict: dict[str, Any],
+    tmp_path: Path,
+) -> None:
+    """
+    Verify /ws/simulate streams live real-time frames, honors pause/resume/set_speed,
+    injects a live passenger call mid-run, finishes cleanly, and exports a strictly
+    valid CONTRACT.md Section-12 output.csv containing both scheduled and injected calls.
+
+    Input:
+        client (TestClient): FastAPI test client fixture.
+        example_config_dict (dict[str, Any]): Valid Ariel Tower configuration dict.
+        tmp_path (Path): Pytest temporary directory fixture.
+    Output:
+        None: Raises AssertionError if live WebSocket control or CSV validation fails.
+    """
+    validator = ContractValidator()
+    parsed_cfg = validator.validate_config_dict(example_config_dict)
+    requests = [
+        {"request_id": "R1", "time_s": 0.2, "src": 0, "dst": 5},
+        {"request_id": "R2", "time_s": 0.5, "src": 0, "dst": 12},
+    ]
+
+    with client.websocket_connect("/ws/simulate") as ws:
+        ws.send_json(
+            {
+                "type": "start",
+                "config": example_config_dict,
+                "requests": requests,
+                "algorithm": ALGO_SMART_DD,
+                "speed": 20.0,
+            }
+        )
+        started = ws.receive_json()
+        assert started["type"] == "started"
+        assert started["algorithm"] == ALGO_SMART_DD
+
+        first_frame = ws.receive_json()
+        assert first_frame["type"] == "frame"
+
+        # Pause, inject a live call, verify immediate allocation, then resume
+        ws.send_json({"type": "pause"})
+        paused_msg = ws.receive_json()
+        while paused_msg["type"] == "frame" and not paused_msg["paused"]:
+            paused_msg = ws.receive_json()
+        assert paused_msg["paused"] is True
+
+        ws.send_json({"type": "inject_request", "src": 0, "dst": 15})
+        injected_msg = ws.receive_json()
+        while injected_msg["type"] == "frame":
+            injected_msg = ws.receive_json()
+        assert injected_msg["type"] == "injected"
+        injected_id = injected_msg["request"]["request_id"]
+
+        ws.send_json({"type": "resume"})
+        completed_msg = None
+        for _ in range(400):
+            msg = ws.receive_json()
+            if msg["type"] == "completed":
+                completed_msg = msg
+                break
+        assert completed_msg is not None
+        assert completed_msg["stopped"] is False
+        result = completed_msg["result"]
+        assert result["summary"]["completed_requests"] == 3
+        row_ids = {r["request_id"] for r in result["output_rows"]}
+        assert injected_id in row_ids
+
+    csv_resp = client.post("/api/export-csv", json={"output_rows": result["output_rows"]})
+    assert csv_resp.status_code == HTTP_STATUS_OK
+    out_path = tmp_path / "ws_live_output.csv"
+    out_path.write_text(csv_resp.text, encoding=CSV_ENCODING)
+    validated = validator.validate_output_csv(out_path, parsed_cfg)
+    assert len(validated) == len(result["output_rows"])
+
+
+@pytest.mark.e2e
+def test_live_websocket_race_and_esp32_mock_loopback(
+    client: TestClient,
+    example_config_dict: dict[str, Any],
+) -> None:
+    """
+    Verify /ws/race steps FCFS, SCAN, and Smart DD live in lockstep until completion,
+    and verify /ws/simulate delegates live allocations + mid-run injection over HTTP
+    to a live RunningESP32MockServer with RTT telemetry.
+
+    Input:
+        client (TestClient): FastAPI test client fixture.
+        example_config_dict (dict[str, Any]): Valid Ariel Tower configuration dict.
+    Output:
+        None: Raises AssertionError if live race or live ESP32 WebSocket fails.
+    """
+    requests = [
+        {"request_id": "R1", "time_s": 0.1, "src": 0, "dst": 4},
+        {"request_id": "R2", "time_s": 0.4, "src": 0, "dst": 11},
+    ]
+
+    # 1. Live 3-Way Algorithm Race over /ws/race
+    with client.websocket_connect("/ws/race") as ws:
+        ws.send_json(
+            {
+                "type": "start",
+                "config": example_config_dict,
+                "requests": requests,
+                "algorithms": [ALGO_FCFS, ALGO_SCAN, ALGO_SMART_DD],
+                "speed": 20.0,
+            }
+        )
+        assert ws.receive_json()["type"] == "started"
+        saw_race_frame = False
+        race_done = None
+        for _ in range(400):
+            msg = ws.receive_json()
+            if msg["type"] == "race_frame":
+                saw_race_frame = True
+            elif msg["type"] == "race_completed":
+                race_done = msg
+                break
+        assert saw_race_frame
+        assert race_done is not None
+        assert len(race_done["leaderboard"]) == RACE_ALGO_COUNT
+
+    # 2. Live ESP32 Mock Loopback over /ws/simulate with RTT reporting
+    with RunningESP32MockServer(port=18083) as mock_esp:
+        with client.websocket_connect("/ws/simulate") as ws:
+            ws.send_json(
+                {
+                    "type": "start",
+                    "config": example_config_dict,
+                    "requests": requests,
+                    "algorithm": ALGO_ESP32,
+                    "esp32_url": mock_esp.base_url,
+                    "speed": 20.0,
+                }
+            )
+            assert ws.receive_json()["type"] == "started"
+            saw_rtt = False
+            done_msg = None
+            for _ in range(400):
+                msg = ws.receive_json()
+                if msg["type"] == "frame" and isinstance(msg.get("esp32_rtt_ms"), (int, float)):
+                    saw_rtt = True
+                elif msg["type"] == "completed":
+                    done_msg = msg
+                    break
+            assert saw_rtt
+            assert done_msg is not None
+            assert done_msg["result"]["summary"]["completed_requests"] == 2

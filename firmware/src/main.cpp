@@ -272,7 +272,7 @@ static void handleInit() {
 
   const char* bname = building["name"].as<const char*>();
   Serial.printf(
-      "[ESP32] INIT building='%s' elevators=%d\n",
+      "[ESP32-S3] INIT building='%s' elevators=%d\n",
       bname != nullptr ? bname : "unknown",
       count);
 
@@ -329,7 +329,7 @@ static void handleAllocate() {
   }
 
   Serial.printf(
-      "[ESP32] ALLOC %s (F%d->F%d @ %.2fs) -> %s (%lu us)\n",
+      "[ESP32-S3] ALLOC %s (F%d->F%d @ %.2fs) -> %s (%lu us)\n",
       result.request_id,
       req.src,
       req.dst,
@@ -418,6 +418,14 @@ static void handleState() {
     return;
   }
 
+  Serial.printf(
+      "[ESP32-S3] STATE %s @ F%d t=%.2fs q=%d pax=%d\n",
+      msg.elevator_id,
+      msg.floor,
+      msg.time_s,
+      msg.queue_count,
+      msg.has_persons ? msg.persons : -1);
+
   JsonDocument resp;
   resp["status"] = "updated";
   sendJsonResponse(HTTP_STATUS_OK, resp);
@@ -476,7 +484,7 @@ void setup() {
   Serial.begin(SERIAL_BAUD_RATE);
   Serial.setTimeout(SERIAL_READ_TIMEOUT_MS);
   delay(BOOT_SETTLE_DELAY_MS);
-  Serial.println("\n=== Smart Elevator ESP32 Allocator (Smart DD) ===");
+  Serial.println("\n=== Smart Elevator ESP32-S3 Allocator (Smart DD) ===");
 
   allocator = new (std::nothrow) SmartDestinationDispatchAllocator();
   if (allocator == nullptr) {
@@ -497,7 +505,7 @@ void setup() {
   Serial.println();
 
   if (WiFi.status() == WL_CONNECTED) {
-    Serial.print("WiFi Connected! ESP32 Base URL: http://");
+    Serial.print("WiFi Connected! ESP32-S3 Base URL: http://");
     Serial.println(WiFi.localIP());
   } else {
     Serial.println(

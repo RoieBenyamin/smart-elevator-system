@@ -398,5 +398,122 @@ class PlaybackController {
   }
 }
 
+/**
+ * LiveStreamInterpolator smoothly interpolates 25 Hz server WebSocket frames
+ * to 60 FPS canvas frames without ever pre-computing future simulation events.
+ */
+class LiveStreamInterpolator {
+  constructor(building) {
+    this.building = building;
+    this.elevatorSpecById = {};
+    for (const elev of building.elevators || []) {
+      this.elevatorSpecById[elev.id] = elev;
+    }
+    this.latestFrame = null;
+    this.receivedWallMs = performance.now();
+    this.paused = false;
+    this.speed = 1.0;
+    this.finished = false;
+  }
+
+  ingestFrame(frame, paused, speed) {
+    this.latestFrame = frame;
+    this.receivedWallMs = performance.now();
+    this.paused = Boolean(paused);
+    this.speed = Math.max(0.5, Math.min(20, Number(speed) || 1.0));
+    this.finished = Boolean(frame && frame.finished);
+  }
+
+  sampleLive(nowMs = performance.now()) {
+    if (!this.latestFrame) {
+      return this.buildIdleSnapshot();
+    }
+    const frame = this.latestFrame;
+    const dtWall = this.paused || this.finished
+      ? 0
+      : Math.min(0.08, Math.max(0, (nowMs - this.receivedWallMs) / 1000));
+    const dtSim = dtWall * this.speed;
+    const simTimeS = frame.sim_time_s + dtSim;
+
+    const cars = (frame.cars || []).map((c) => {
+      const spec = this.elevatorSpecById[c.id] || {
+        id: c.id,
+        floors: this.building.floors,
+        max_persons: 1,
+        max_weight_kg: 1000,
+        door_open_s: 2.0,
+        door_close_s: 2.0,
+      };
+      let floorPos = c.floor_pos;
+      if (c.status === "MOVING" && Math.abs(c.velocity || 0) > KINEMATICS_EPS) {
+        let projected = floorPos + c.velocity * dtSim;
+        if (Array.isArray(c.queue) && c.queue.length > 0) {
+          const target = c.queue[0];
+          projected = c.velocity > 0 ? Math.min(projected, target) : Math.max(projected, target);
+        }
+        floorPos = Math.max(this.building.min_floor, Math.min(this.building.max_floor, projected));
+      }
+
+      let doorOpenRatio = c.door_open_ratio || 0;
+      if (c.status === "DOOR_OPENING" && spec.door_open_s > KINEMATICS_EPS) {
+        doorOpenRatio = Math.min(1, doorOpenRatio + dtSim / spec.door_open_s);
+      } else if (c.status === "DOOR_CLOSING" && spec.door_close_s > KINEMATICS_EPS) {
+        doorOpenRatio = Math.max(0, doorOpenRatio - dtSim / spec.door_close_s);
+      } else if (c.status === "BOARDING_ALIGHTING") {
+        doorOpenRatio = 1;
+      }
+
+      return {
+        id: c.id,
+        spec,
+        floorPos,
+        status: c.status,
+        doorOpenRatio,
+        persons: c.persons || 0,
+        loadKg: c.load_kg || 0,
+        ridingPassengers: c.riding_passengers || [],
+      };
+    });
+
+    const waitingByFloor = new Map();
+    for (const [flStr, list] of Object.entries(frame.waiting_by_floor || {})) {
+      waitingByFloor.set(parseInt(flStr, 10), list);
+    }
+    const exitingByFloor = new Map();
+    for (const [flStr, list] of Object.entries(frame.exiting_by_floor || {})) {
+      exitingByFloor.set(parseInt(flStr, 10), list);
+    }
+
+    return {
+      timeS: simTimeS,
+      cars,
+      waitingByFloor,
+      exitingByFloor,
+      kpis: frame.kpis || null,
+    };
+  }
+
+  buildIdleSnapshot() {
+    const cars = (this.building.elevators || []).map((elev) => ({
+      id: elev.id,
+      spec: elev,
+      floorPos: elev.initial_floor,
+      status: "IDLE",
+      doorOpenRatio: 0,
+      persons: 0,
+      loadKg: 0,
+      ridingPassengers: [],
+    }));
+    return {
+      timeS: 0,
+      cars,
+      waitingByFloor: new Map(),
+      exitingByFloor: new Map(),
+      kpis: null,
+    };
+  }
+}
+
 window.SimulationTimeline = SimulationTimeline;
 window.PlaybackController = PlaybackController;
+window.LiveStreamInterpolator = LiveStreamInterpolator;
