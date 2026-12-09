@@ -1,11 +1,17 @@
 #ifndef SMART_ELEVATOR_CONFIG_H
 #define SMART_ELEVATOR_CONFIG_H
 
+#include <cstddef>
 #include <cstdint>
+
+// Optional local gitignored secrets header (copy from secrets.h.example)
+#if __has_include("secrets.h")
+#include "secrets.h"
+#endif
 
 namespace smart_elevator {
 
-// WiFi credentials (override via platformio.ini build_flags or edit locally before flashing)
+// WiFi credentials (define in gitignored firmware/include/secrets.h or -D build_flags)
 #ifndef WIFI_SSID
 #define WIFI_SSID "YOUR_WIFI_SSID"
 #endif
@@ -14,15 +20,25 @@ namespace smart_elevator {
 #define WIFI_PASSWORD "YOUR_WIFI_PASSWORD"
 #endif
 
-// Network & Serial constants
+// Network, HTTP & Serial constants
 constexpr uint16_t HTTP_SERVER_PORT = 80;
 constexpr uint32_t SERIAL_BAUD_RATE = 115200;
+constexpr uint32_t SERIAL_READ_TIMEOUT_MS = 50;
+constexpr uint32_t BOOT_SETTLE_DELAY_MS = 200;
 constexpr uint32_t WIFI_CONNECT_RETRY_DELAY_MS = 500;
 constexpr uint16_t WIFI_MAX_CONNECT_ATTEMPTS = 40;
+constexpr size_t LOOP_TASK_STACK_BYTES = 16384;
+constexpr size_t MAX_HTTP_BODY_BYTES = 16384;
 
-// Fixed SRAM-safe bounds (zero dynamic heap fragmentation on ESP32)
+constexpr int HTTP_STATUS_OK = 200;
+constexpr int HTTP_STATUS_BAD_REQUEST = 400;
+constexpr int HTTP_STATUS_NOT_FOUND = 404;
+constexpr int HTTP_STATUS_UNPROCESSABLE = 422;
+constexpr int HTTP_STATUS_INTERNAL_ERROR = 500;
+
+// Fixed SRAM-safe bounds (allocator heap-allocated once in setup(); zero allocator heap fragmentation)
 constexpr int MAX_ELEVATORS = 16;
-constexpr int MAX_FLOORS_PER_ELEVATOR = 128;
+constexpr int MAX_FLOORS_PER_ELEVATOR = 64;
 constexpr int MAX_QUEUE_STOPS = 64;
 constexpr int MAX_ACTIVE_PASSENGERS = 64;
 constexpr int MAX_ID_LENGTH = 32;

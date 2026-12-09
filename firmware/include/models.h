@@ -63,6 +63,7 @@ struct ShadowElevator {
   int stop_queue_count = 0;
   int onboard_persons = 0;
   float onboard_load_kg = 0.0f;
+  bool departed_floor = false;
   ShadowPassenger active_passengers[MAX_ACTIVE_PASSENGERS];
   int active_passenger_count = 0;
   int exclusive_floor_count = 0;

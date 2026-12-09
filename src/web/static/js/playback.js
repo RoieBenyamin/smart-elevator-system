@@ -1,16 +1,22 @@
 /**
  * PlaybackController & Exact Kinematic Interpolator for 60 FPS Web Animation.
  *
- * Computes exact trapezoidal/triangular continuous car position x(t), smooth
- * door-opening ratio [0..1], and passenger waiting/riding/exiting sets at any
- * simulation timestamp t without mutating simulator contract data.
+ * Computes exact trapezoidal/triangular continuous car position x(t) (including
+ * C1-continuous mid-flight diverted legs with non-zero final speed), smooth
+ * door-opening ratio [0..1], and passenger waiting/riding/exiting sets with
+ * multi-retry chain handoff and progressive passenger-level KPIs.
  */
 
 const KINEMATICS_EPS = 1e-6;
 const EXIT_FADE_DURATION_S = 2.0;
+const DIVERSION_ACCEL_FIT_TOL = 0.05;
+const RETRY_ID_PATTERN = /^(.+?)_retry(\d+)$/;
 
 /**
  * Sample exact continuous floor position inside a MOVING AnimationSegment.
+ * Handles both full rest-ending legs (v_end == 0) and mid-flight diverted
+ * partial legs (v_end > 0) without premature braking or visual jumps.
+ *
  * @param {object} segment - AnimationSegment from backend
  * @param {object} elevSpec - Elevator static kinematic parameters
  * @param {number} timeS - Current playback clock timestamp
@@ -36,7 +42,36 @@ function interpolateSegmentPosition(segment, elevSpec, timeS) {
   const vMax = elevSpec.max_speed_floors_per_s;
   const accel = elevSpec.acceleration_floors_per_s2;
   const v0 = Math.min(Math.abs(segment.initial_speed_floors_per_s || 0), vMax);
+  const v1 = Math.min(Math.abs(segment.final_speed_floors_per_s || 0), vMax);
 
+  // Mid-flight diverted partial segment (car still moving at v1 > 0 at segment end)
+  if (v1 > KINEMATICS_EPS) {
+    const tToMax = Math.max(0, (vMax - v0) / accel);
+    const dToMax = v0 * tToMax + 0.5 * accel * tToMax * tToMax;
+    const dPred =
+      segDuration <= tToMax
+        ? v0 * segDuration + 0.5 * accel * segDuration * segDuration
+        : dToMax + vMax * (segDuration - tToMax);
+
+    let traveled = 0;
+    if (Math.abs(dPred - distance) <= DIVERSION_ACCEL_FIT_TOL) {
+      traveled =
+        elapsed <= tToMax
+          ? v0 * elapsed + 0.5 * accel * elapsed * elapsed
+          : dToMax + vMax * (elapsed - tToMax);
+    } else {
+      // C1-smooth cubic Hermite fallback for rare diversions during deceleration
+      const u = elapsed / segDuration;
+      const u2 = u * u;
+      const u3 = u2 * u;
+      const m0 = v0 * segDuration;
+      const m1 = v1 * segDuration;
+      traveled = (u3 - 2 * u2 + u) * m0 + (-2 * u3 + 3 * u2) * distance + (u3 - u2) * m1;
+    }
+    return segment.start_floor + dir * Math.max(0, Math.min(traveled, distance));
+  }
+
+  // Standard stop-ending leg (exact trapezoidal / triangular deceleration to rest)
   const dTrap = (2 * vMax * vMax - v0 * v0) / (2 * accel);
   let vPeak = vMax;
   let tAccel = 0;
@@ -56,8 +91,6 @@ function interpolateSegmentPosition(segment, elevSpec, timeS) {
     vPeak = Math.sqrt(Math.max(v0 * v0, accel * distance + 0.5 * v0 * v0));
     tAccel = Math.max(0, (vPeak - v0) / accel);
     dAccel = v0 * tAccel + 0.5 * accel * tAccel * tAccel;
-    dCruise = 0;
-    tCruise = 0;
   }
 
   let traveled = 0;
@@ -74,7 +107,58 @@ function interpolateSegmentPosition(segment, elevSpec, timeS) {
 }
 
 /**
- * Pre-index one simulation run for fast O(log N) 60 FPS frame queries.
+ * Binary-search sorted AnimationSegments for the active or last completed segment at timeS.
+ * @param {Array<object>} segs - Sorted trace segments for one elevator
+ * @param {number} timeS - Playback clock timestamp
+ * @returns {{activeSeg: object|null, lastPastSeg: object|null}}
+ */
+function findSegmentAt(segs, timeS) {
+  if (!segs || segs.length === 0) {
+    return { activeSeg: null, lastPastSeg: null };
+  }
+  let lo = 0;
+  let hi = segs.length - 1;
+  let candidate = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (segs[mid].start_time_s <= timeS) {
+      candidate = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  if (candidate < 0) {
+    return { activeSeg: null, lastPastSeg: null };
+  }
+  // Handle zero-duration or overlapping boundary segments near candidate
+  for (let i = candidate; i >= 0 && segs[i].start_time_s >= timeS - KINEMATICS_EPS; i--) {
+    if (timeS >= segs[i].start_time_s && timeS <= segs[i].end_time_s) {
+      return { activeSeg: segs[i], lastPastSeg: null };
+    }
+  }
+  const seg = segs[candidate];
+  if (timeS >= seg.start_time_s && timeS <= seg.end_time_s) {
+    return { activeSeg: seg, lastPastSeg: null };
+  }
+  return { activeSeg: null, lastPastSeg: seg };
+}
+
+/**
+ * Parse root passenger ID and 0-based retry index from a request_id.
+ * @param {string} requestId
+ * @returns {{rootId: string, retryNum: number}}
+ */
+function parseRetryChainId(requestId) {
+  const match = RETRY_ID_PATTERN.exec(requestId);
+  if (!match) {
+    return { rootId: requestId, retryNum: 0 };
+  }
+  return { rootId: match[1], retryNum: parseInt(match[2], 10) };
+}
+
+/**
+ * Pre-index one simulation run for fast O(log N) segment lookups and 60 FPS frame queries.
  */
 class SimulationTimeline {
   constructor(simPayload) {
@@ -84,7 +168,6 @@ class SimulationTimeline {
     this.outputRows = simPayload.output_rows || [];
     this.endTimeS = simPayload.summary.simulation_end_time_s || 0;
 
-    // Group segments per elevator sorted by start_time_s
     this.segmentsByElevator = {};
     this.elevatorSpecById = {};
     for (const elev of this.building.elevators) {
@@ -100,17 +183,20 @@ class SimulationTimeline {
       this.segmentsByElevator[id].sort((a, b) => a.start_time_s - b.start_time_s);
     }
 
-    // Build passenger lifecycles keyed by request_id for landing/cabin rendering
     const byReq = new Map();
     for (const row of this.outputRows) {
       let rec = byReq.get(row.request_id);
       if (!rec) {
+        const { rootId, retryNum } = parseRetryChainId(row.request_id);
         rec = {
           request_id: row.request_id,
+          root_id: rootId,
+          retry_num: retryNum,
           src: row.src,
           dst: row.dst,
           elevator_id: row.elevator_id,
           assign_t: null,
+          root_assign_t: null,
           pickup_t: null,
           dropoff_t: null,
         };
@@ -120,11 +206,17 @@ class SimulationTimeline {
       if (row.event === "PICKUP") rec.pickup_t = row.time_s;
       if (row.event === "DROPOFF") rec.dropoff_t = row.time_s;
     }
+
     this.passengers = Array.from(byReq.values());
-    // Link unfulfilled requests (R1) to their retry assignment timestamp (R1_retry1)
+    // Link arbitrary-length Section-9 retry chains (R1 -> R1_retry1 -> R1_retry2 -> ...)
+    // and attach each passenger's original root_assign_t for exact KPI parity.
     for (const p of this.passengers) {
+      const rootRec = byReq.get(p.root_id);
+      p.root_assign_t =
+        rootRec && rootRec.assign_t !== null ? rootRec.assign_t : p.assign_t;
       if (p.pickup_t === null) {
-        const retryRec = byReq.get(`${p.request_id}_retry1`);
+        const nextRetryId = `${p.root_id}_retry${p.retry_num + 1}`;
+        const retryRec = byReq.get(nextRetryId);
         if (retryRec && retryRec.assign_t !== null) {
           p.retry_assign_t = retryRec.assign_t;
         }
@@ -133,33 +225,21 @@ class SimulationTimeline {
   }
 
   /**
-   * Compute full visual snapshot of every car, door, and passenger at timestamp t.
+   * Compute full visual snapshot of every car, door, passenger, and live KPI at timestamp t.
    * @param {number} timeS
    * @returns {object} Render snapshot
    */
   sampleAt(timeS) {
-    const cars = [];
-    for (const elev of this.building.elevators) {
-      const segs = this.segmentsByElevator[elev.id] || [];
+    const cars = this.building.elevators.map((elev) => {
+      const { activeSeg, lastPastSeg } = findSegmentAt(
+        this.segmentsByElevator[elev.id],
+        timeS
+      );
       let floorPos = elev.initial_floor;
       let status = "IDLE";
       let doorOpenRatio = 0;
       let persons = 0;
       let loadKg = 0;
-      let activeSeg = null;
-
-      for (let i = 0; i < segs.length; i++) {
-        const s = segs[i];
-        if (timeS >= s.start_time_s && timeS <= s.end_time_s) {
-          activeSeg = s;
-          break;
-        }
-        if (s.end_time_s < timeS) {
-          floorPos = s.end_floor;
-          persons = s.persons;
-          loadKg = s.load_kg;
-        }
-      }
 
       if (activeSeg) {
         status = activeSeg.status;
@@ -168,16 +248,16 @@ class SimulationTimeline {
         floorPos = interpolateSegmentPosition(activeSeg, elev, timeS);
         const dur = Math.max(KINEMATICS_EPS, activeSeg.end_time_s - activeSeg.start_time_s);
         const frac = Math.max(0, Math.min(1, (timeS - activeSeg.start_time_s) / dur));
-        if (status === "DOOR_OPENING") {
-          doorOpenRatio = frac;
-        } else if (status === "BOARDING_ALIGHTING") {
-          doorOpenRatio = 1;
-        } else if (status === "DOOR_CLOSING") {
-          doorOpenRatio = 1 - frac;
-        }
+        if (status === "DOOR_OPENING") doorOpenRatio = frac;
+        else if (status === "BOARDING_ALIGHTING") doorOpenRatio = 1;
+        else if (status === "DOOR_CLOSING") doorOpenRatio = 1 - frac;
+      } else if (lastPastSeg) {
+        floorPos = lastPastSeg.end_floor;
+        persons = lastPastSeg.persons;
+        loadKg = lastPastSeg.load_kg;
       }
 
-      cars.push({
+      return {
         id: elev.id,
         spec: elev,
         floorPos,
@@ -186,21 +266,23 @@ class SimulationTimeline {
         persons,
         loadKg,
         ridingPassengers: [],
-      });
-    }
+      };
+    });
 
     const carMap = new Map(cars.map((c) => [c.id, c]));
     const waitingByFloor = new Map();
     const exitingByFloor = new Map();
     let completedCount = 0;
     let totalCompletedJourney = 0;
+    let totalCompletedWait = 0;
+    let totalCompletedRide = 0;
+    let liveRetriesCount = 0;
 
     for (const p of this.passengers) {
       if (p.assign_t === null || timeS < p.assign_t) continue;
+      if (p.retry_num > 0) liveRetriesCount += 1;
 
       if (p.pickup_t === null) {
-        // Unfulfilled original request replaced by a Section-9 retry:
-        // keep passenger visible on landing until the retry request is assigned
         if (p.retry_assign_t === undefined || timeS < p.retry_assign_t) {
           if (!waitingByFloor.has(p.src)) waitingByFloor.set(p.src, []);
           waitingByFloor.get(p.src).push(p);
@@ -215,8 +297,11 @@ class SimulationTimeline {
         const car = carMap.get(p.elevator_id);
         if (car) car.ridingPassengers.push(p);
       } else {
+        const originAssign = p.root_assign_t !== null ? p.root_assign_t : p.assign_t;
         completedCount += 1;
-        totalCompletedJourney += p.dropoff_t - p.assign_t;
+        totalCompletedJourney += p.dropoff_t - originAssign;
+        totalCompletedWait += p.pickup_t - originAssign;
+        totalCompletedRide += p.dropoff_t - p.pickup_t;
         if (timeS - p.dropoff_t <= EXIT_FADE_DURATION_S) {
           if (!exitingByFloor.has(p.dst)) exitingByFloor.set(p.dst, []);
           exitingByFloor.get(p.dst).push({
@@ -227,7 +312,6 @@ class SimulationTimeline {
       }
     }
 
-    // Keep persons synchronized with ridingPassengers when idle between segments
     for (const car of cars) {
       car.persons = car.ridingPassengers.length;
     }
@@ -238,7 +322,10 @@ class SimulationTimeline {
       waitingByFloor,
       exitingByFloor,
       completedCount,
+      liveRetriesCount,
       liveAvgTotalS: completedCount > 0 ? totalCompletedJourney / completedCount : 0,
+      liveAvgWaitS: completedCount > 0 ? totalCompletedWait / completedCount : 0,
+      liveAvgRideS: completedCount > 0 ? totalCompletedRide / completedCount : 0,
     };
   }
 }

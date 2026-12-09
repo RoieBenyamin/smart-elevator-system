@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import time
 from typing import Any, Optional
 
@@ -19,6 +20,7 @@ from src.constants import (
     ESP32_RETRY_BACKOFF_S,
     HTTP_STATUS_OK,
     INITIAL_RETRY_ATTEMPT,
+    ZERO_FLOAT,
     ZERO_INT,
 )
 from src.esp32.protocol import ESP32Protocol
@@ -29,6 +31,18 @@ from src.models import (
     SimulationConfig,
 )
 from src.validation import ContractValidationError, ContractValidator
+
+
+class ESP32TransportError(RuntimeError):
+    """
+    Raised when HTTP/WiFi communication with the ESP32 controller fails or
+    returns a malformed or contract-invalid response.
+
+    Input:
+        message (str): Diagnostic description of the transport or protocol failure.
+    Output:
+        ESP32TransportError: RuntimeError subclass identifying remote ESP32 failures.
+    """
 
 
 class ESP32RemoteAlgorithm(AllocationAlgorithm):
@@ -75,8 +89,15 @@ class ESP32RemoteAlgorithm(AllocationAlgorithm):
             raise ValueError(
                 f"ESP32 base_url must start with 'http://' or 'https://', got '{base_url}'."
             )
-        if timeout_s <= ZERO_INT:
-            raise ValueError(f"timeout_s must be positive, got {timeout_s}.")
+        if (
+            isinstance(timeout_s, bool)
+            or not isinstance(timeout_s, (int, float))
+            or not math.isfinite(timeout_s)
+            or timeout_s <= ZERO_FLOAT
+        ):
+            raise ValueError(
+                f"timeout_s must be a finite positive number, got {timeout_s}."
+            )
 
         self._base_url: str = cleaned
         self._timeout_s: float = timeout_s
@@ -181,13 +202,13 @@ class ESP32RemoteAlgorithm(AllocationAlgorithm):
                     resp = self._client.post(endpoint, json=payload)
 
                 if resp.status_code != HTTP_STATUS_OK:
-                    raise RuntimeError(
+                    raise ESP32TransportError(
                         f"ESP32 {method} {endpoint} returned HTTP {resp.status_code}: "
                         f"{resp.text}"
                     )
                 parsed = resp.json()
                 if not isinstance(parsed, dict):
-                    raise RuntimeError(
+                    raise ESP32TransportError(
                         f"ESP32 {method} {endpoint} returned non-object JSON: {type(parsed).__name__}"
                     )
                 return parsed
@@ -197,11 +218,11 @@ class ESP32RemoteAlgorithm(AllocationAlgorithm):
                     time.sleep(ESP32_RETRY_BACKOFF_S)
                     continue
             except ValueError as exc:
-                raise RuntimeError(
+                raise ESP32TransportError(
                     f"ESP32 {method} {endpoint} returned invalid JSON: {exc}"
                 ) from exc
 
-        raise RuntimeError(
+        raise ESP32TransportError(
             f"Unable to reach ESP32 at {self._base_url}{endpoint} after "
             f"{total_attempts} attempt(s): {last_error}"
         ) from last_error
@@ -258,7 +279,7 @@ class ESP32RemoteAlgorithm(AllocationAlgorithm):
                 config=self._config,
             )
         except ContractValidationError as exc:
-            raise RuntimeError(
+            raise ESP32TransportError(
                 f"ESP32 returned contract-invalid Response for '{request.request_id}': {exc}"
             ) from exc
 

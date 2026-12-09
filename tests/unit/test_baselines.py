@@ -227,3 +227,39 @@ def test_scan_prefers_car_sweeping_toward_passenger_direction() -> None:
     )
     resp = scan.allocate(req_up)
     assert resp.elevator_id == "E1"
+
+
+@pytest.mark.unit
+def test_scan_reverse_sweep_does_not_double_count_intermediate_stops() -> None:
+    """
+    Verify SCANAlgorithm._compute_sweep_metrics counts each queued stop at most
+    once across the forward and return legs on opposite-direction sweeps.
+
+    Input:
+        None.
+    Output:
+        None: Raises AssertionError if intermediate stops are double-counted.
+    """
+    # Car at floor 5 sweeping UP with stops [8, 12, 3]; reverse request at src=2 going DOWN
+    # Forward leg (>5): {8, 12} -> 2 stops; Return leg (2 < fl <= 5): {3} -> 1 stop; +1 penalty = 4
+    dist_up, stops_up = SCANAlgorithm._compute_sweep_metrics(
+        pos=FLOOR_FIVE,
+        direction=1,
+        stop_queue=[FLOOR_EIGHT, FLOOR_TWELVE, 3, FLOOR_EIGHT],
+        src=FLOOR_TWO,
+        req_dir=-1,
+    )
+    assert dist_up == pytest.approx(float((12 - 5) + (12 - 2)))
+    assert stops_up == 4
+
+    # Car at floor 10 sweeping DOWN with stops [2, 6, 12]; reverse request at src=15 going UP
+    # Forward leg (<10): {2, 6} -> 2 stops; Return leg (10 <= fl < 15): {12} -> 1 stop; +1 penalty = 4
+    dist_down, stops_down = SCANAlgorithm._compute_sweep_metrics(
+        pos=FLOOR_TEN,
+        direction=-1,
+        stop_queue=[FLOOR_TWO, 6, FLOOR_TWELVE],
+        src=FLOOR_FIFTEEN,
+        req_dir=1,
+    )
+    assert dist_down == pytest.approx(float((10 - 2) + (15 - 2)))
+    assert stops_down == 4

@@ -55,6 +55,101 @@ class _MockESP32StateHolder:
             SmartDestinationDispatchAlgorithm()
         )
 
+    def health_payload(self) -> dict[str, Any]:
+        """
+        Return microcontroller readiness and active algorithm metadata.
+
+        Input:
+            None.
+        Output:
+            dict[str, Any]: Health status dictionary.
+        """
+        with self.lock:
+            return {
+                "status": "ok",
+                "mode": "esp32_mock_loopback",
+                "algorithm": ALGO_SMART_DD,
+                "initialized": self.config is not None,
+                "elevators": (
+                    len(self.config.building.elevators)
+                    if self.config is not None
+                    else ZERO_INT
+                ),
+            }
+
+    def init_allocator(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """
+        Validate SimulationConfig and initialize the Smart DD allocator.
+
+        Input:
+            payload (dict[str, Any]): Raw CONTRACT.md SimulationConfig JSON object.
+        Output:
+            dict[str, Any]: Initialization acknowledgement dictionary.
+        """
+        try:
+            config = self.validator.validate_config_dict(payload)
+        except ContractValidationError as exc:
+            raise HTTPException(
+                status_code=HTTP_STATUS_UNPROCESSABLE, detail=str(exc)
+            ) from exc
+
+        with self.lock:
+            self.config = config
+            self.allocator = SmartDestinationDispatchAlgorithm()
+            self.allocator.initialize(config)
+            return {
+                "status": "initialized",
+                "building": config.building.name,
+                "elevators": len(config.building.elevators),
+            }
+
+    def allocate_request(self, payload: dict[str, Any]) -> dict[str, str]:
+        """
+        Validate an incoming Request and return an exact CONTRACT.md Response JSON.
+
+        Input:
+            payload (dict[str, Any]): Raw CONTRACT.md Request JSON object.
+        Output:
+            dict[str, str]: Exact {'request_id', 'elevator_id'} Response dictionary.
+        """
+        with self.lock:
+            if self.config is None:
+                raise HTTPException(
+                    status_code=HTTP_STATUS_BAD_REQUEST,
+                    detail="ESP32 not initialized. Call POST /init first.",
+                )
+            try:
+                request = self.validator.validate_request(payload, self.config)
+            except ContractValidationError as exc:
+                raise HTTPException(
+                    status_code=HTTP_STATUS_UNPROCESSABLE, detail=str(exc)
+                ) from exc
+            return self.allocator.allocate(request).to_dict()
+
+    def apply_state(self, payload: dict[str, Any]) -> dict[str, str]:
+        """
+        Validate an incoming ElevatorState snapshot and update shadow state.
+
+        Input:
+            payload (dict[str, Any]): Raw CONTRACT.md ElevatorState JSON object.
+        Output:
+            dict[str, str]: Acknowledgement dictionary.
+        """
+        with self.lock:
+            if self.config is None:
+                raise HTTPException(
+                    status_code=HTTP_STATUS_BAD_REQUEST,
+                    detail="ESP32 not initialized. Call POST /init first.",
+                )
+            try:
+                state = self.validator.validate_elevator_state(payload, self.config)
+            except ContractValidationError as exc:
+                raise HTTPException(
+                    status_code=HTTP_STATUS_UNPROCESSABLE, detail=str(exc)
+                ) from exc
+            self.allocator.update_state(state)
+            return {"status": "updated"}
+
 
 def create_esp32_mock_app() -> FastAPI:
     """
@@ -71,114 +166,12 @@ def create_esp32_mock_app() -> FastAPI:
         version="1.0.0",
     )
     holder = _MockESP32StateHolder()
-
-    @app.get(ESP32_ENDPOINT_HEALTH)
-    def esp32_health() -> dict[str, Any]:
-        """
-        Return microcontroller readiness and active algorithm metadata.
-
-        Input:
-            None.
-        Output:
-            dict[str, Any]: Health status dictionary.
-        """
-        with holder.lock:
-            return {
-                "status": "ok",
-                "mode": "esp32_mock_loopback",
-                "algorithm": ALGO_SMART_DD,
-                "initialized": holder.config is not None,
-                "elevators": (
-                    len(holder.config.building.elevators)
-                    if holder.config is not None
-                    else ZERO_INT
-                ),
-            }
-
-    @app.post(ESP32_ENDPOINT_INIT)
-    def esp32_init(payload: dict[str, Any]) -> dict[str, Any]:
-        """
-        Validate SimulationConfig and initialize the Smart DD allocator.
-
-        Input:
-            payload (dict[str, Any]): Raw CONTRACT.md SimulationConfig JSON object.
-        Output:
-            dict[str, Any]: Initialization acknowledgement dictionary.
-        """
-        try:
-            config = holder.validator.validate_config_dict(payload)
-        except ContractValidationError as exc:
-            raise HTTPException(
-                status_code=HTTP_STATUS_UNPROCESSABLE,
-                detail=str(exc),
-            ) from exc
-
-        with holder.lock:
-            holder.config = config
-            holder.allocator = SmartDestinationDispatchAlgorithm()
-            holder.allocator.initialize(config)
-            return {
-                "status": "initialized",
-                "building": config.building.name,
-                "elevators": len(config.building.elevators),
-            }
-
-    @app.post(ESP32_ENDPOINT_ALLOCATE)
-    def esp32_allocate(payload: dict[str, Any]) -> dict[str, str]:
-        """
-        Validate an incoming Request and return an exact CONTRACT.md Response JSON.
-
-        Input:
-            payload (dict[str, Any]): Raw CONTRACT.md Request JSON object.
-        Output:
-            dict[str, str]: Exact {'request_id', 'elevator_id'} Response dictionary.
-        """
-        with holder.lock:
-            if holder.config is None:
-                raise HTTPException(
-                    status_code=HTTP_STATUS_BAD_REQUEST,
-                    detail="ESP32 not initialized. Call POST /init first.",
-                )
-            try:
-                request = holder.validator.validate_request(payload, holder.config)
-            except ContractValidationError as exc:
-                raise HTTPException(
-                    status_code=HTTP_STATUS_UNPROCESSABLE,
-                    detail=str(exc),
-                ) from exc
-
-            response = holder.allocator.allocate(request)
-            return response.to_dict()
-
-    @app.post(ESP32_ENDPOINT_STATE)
-    def esp32_state(payload: dict[str, Any]) -> dict[str, str]:
-        """
-        Validate an incoming ElevatorState snapshot and update shadow state.
-
-        Input:
-            payload (dict[str, Any]): Raw CONTRACT.md ElevatorState JSON object.
-        Output:
-            dict[str, str]: Acknowledgement dictionary.
-        """
-        with holder.lock:
-            if holder.config is None:
-                raise HTTPException(
-                    status_code=HTTP_STATUS_BAD_REQUEST,
-                    detail="ESP32 not initialized. Call POST /init first.",
-                )
-            try:
-                state = holder.validator.validate_elevator_state(
-                    payload, holder.config
-                )
-            except ContractValidationError as exc:
-                raise HTTPException(
-                    status_code=HTTP_STATUS_UNPROCESSABLE,
-                    detail=str(exc),
-                ) from exc
-
-            holder.allocator.update_state(state)
-            return {"status": "updated"}
-
+    app.add_api_route(ESP32_ENDPOINT_HEALTH, holder.health_payload, methods=["GET"])
+    app.add_api_route(ESP32_ENDPOINT_INIT, holder.init_allocator, methods=["POST"])
+    app.add_api_route(
+        ESP32_ENDPOINT_ALLOCATE, holder.allocate_request, methods=["POST"]
+    )
+    app.add_api_route(ESP32_ENDPOINT_STATE, holder.apply_state, methods=["POST"])
     return app
 
 

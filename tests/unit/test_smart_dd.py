@@ -262,3 +262,78 @@ def test_smart_dd_uses_building_metadata_lobby_idle_preservation() -> None:
     )
     resp = algo.allocate(req_mid)
     assert resp.elevator_id == "E2"
+
+
+@pytest.mark.unit
+def test_shadow_sync_door_closing_and_untracked_full_car_rollout() -> None:
+    """
+    Verify two critical Smart DD shadow-state invariants:
+    1. A passenger assigned while the car is at src with doors closing (within
+       door_open_s + door_close_s) stays waiting (not dropped or prematurely marked
+       boarded when onboard_persons == 0).
+    2. Untracked onboard riders reported by ElevatorState (queue=(15,)) are NOT
+       released on an earlier intermediate stop (src=5), so Smart DD properly detects
+       capacity overflow on E1 and routes the new rider to free E2.
+
+    Input:
+        None.
+    Output:
+        None: Raises AssertionError if shadow reconciliation or rollout overflows E1.
+    """
+    config = _make_two_car_office_config()
+    algo = SmartDestinationDispatchAlgorithm()
+    algo.initialize(config)
+
+    # 1. Assign R_DOOR at t=1.0 while E1 is at floor 0; then sync E1 at t=2.0 with 0 onboard
+    req_door = Request(
+        request_id="R_DOOR",
+        time_s=TIME_ONE,
+        src=FLOOR_ZERO,
+        dst=FLOOR_TEN,
+    )
+    resp_door = algo.allocate(req_door)
+    shadow = algo._shadows[resp_door.elevator_id]
+    algo.update_state(
+        ElevatorState(
+            elevator_id=resp_door.elevator_id,
+            time_s=TIME_TWO,
+            floor=FLOOR_ZERO,
+            queue=(FLOOR_ZERO, FLOOR_TEN),
+            persons=CAPACITY_EMPTY_PERSONS,
+            load_kg=CAPACITY_EMPTY_KG,
+        )
+    )
+    assert any(p.request_id == "R_DOOR" and not p.boarded for p in shadow.active_passengers)
+
+    # 2. Fresh allocator where E1 is full (10/10) heading from 0 to 15, E2 is free at floor 10
+    algo_cap = SmartDestinationDispatchAlgorithm()
+    algo_cap.initialize(config)
+    algo_cap.update_state(
+        ElevatorState(
+            elevator_id="E1",
+            time_s=TIME_ONE,
+            floor=FLOOR_FOUR,
+            queue=(FLOOR_FIFTEEN,),
+            persons=10,
+            load_kg=750.0,
+        )
+    )
+    algo_cap.update_state(
+        ElevatorState(
+            elevator_id="E2",
+            time_s=TIME_ONE,
+            floor=FLOOR_TWENTY,
+            queue=(),
+            persons=CAPACITY_EMPTY_PERSONS,
+            load_kg=CAPACITY_EMPTY_KG,
+        )
+    )
+    req_mid = Request(
+        request_id="R_FULL_CHECK",
+        time_s=TIME_ONE,
+        src=FLOOR_FIVE,
+        dst=FLOOR_TWELVE,
+    )
+    # E1 is right next to floor 5 (1 floor away), but is full until floor 15 -> must pick E2
+    resp_cap = algo_cap.allocate(req_mid)
+    assert resp_cap.elevator_id == "E2"

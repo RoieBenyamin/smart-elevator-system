@@ -10,12 +10,14 @@ from src.constants import (
     DIRECTION_DOWN,
     DIRECTION_IDLE,
     DIRECTION_UP,
+    FIRST_INDEX,
+    FLOAT_TOLERANCE,
     INFINITE_COST,
+    UNIT_STEP,
 )
 from src.models import Request, Response
 from src.physics import KinematicsEngine
 
-FIRST_CANDIDATE_INDEX: Final[int] = 0
 OPPOSITE_DIRECTION_PENALTY_STOPS: Final[int] = 1
 
 
@@ -45,7 +47,53 @@ class SCANAlgorithm(AllocationAlgorithm):
         return ALGO_SCAN
 
     @staticmethod
+    def _compute_sweep_metrics(
+        pos: int,
+        direction: int,
+        stop_queue: list[int],
+        src: int,
+        req_dir: int,
+    ) -> tuple[float, int]:
+        """
+        Compute sweep travel distance and deduplicated intermediate stop count
+        for a moving car serving a hall call at src.
+
+        Input:
+            pos (int): Current elevator floor.
+            direction (int): Active sweep direction (DIRECTION_UP or DIRECTION_DOWN).
+            stop_queue (list[int]): Ordered queued stops.
+            src (int): Passenger origin floor.
+            req_dir (int): Passenger travel direction (+1 up, -1 down).
+        Output:
+            tuple[float, int]: (sweep_distance_floors, intermediate_stop_count).
+        """
+        unique_stops = set(stop_queue)
+        if direction == DIRECTION_UP:
+            top_stop = max(stop_queue + [pos])
+            if src >= pos and req_dir == DIRECTION_UP:
+                stops = sum(UNIT_STEP for fl in unique_stops if pos < fl < src)
+                return float(src - pos), stops
+            up_stops = {fl for fl in unique_stops if fl > pos}
+            return_stops = {fl for fl in unique_stops if src < fl <= pos}
+            total_stops = (
+                len(up_stops) + len(return_stops) + OPPOSITE_DIRECTION_PENALTY_STOPS
+            )
+            return float((top_stop - pos) + abs(top_stop - src)), total_stops
+
+        bottom_stop = min(stop_queue + [pos])
+        if src <= pos and req_dir == DIRECTION_DOWN:
+            stops = sum(UNIT_STEP for fl in unique_stops if src < fl < pos)
+            return float(pos - src), stops
+        down_stops = {fl for fl in unique_stops if fl < pos}
+        return_stops = {fl for fl in unique_stops if pos <= fl < src}
+        total_stops = (
+            len(down_stops) + len(return_stops) + OPPOSITE_DIRECTION_PENALTY_STOPS
+        )
+        return float((pos - bottom_stop) + abs(src - bottom_stop)), total_stops
+
+    @classmethod
     def _estimate_scan_pickup_eta(
+        cls,
         shadow: ShadowElevator,
         request: Request,
     ) -> float:
@@ -62,12 +110,9 @@ class SCANAlgorithm(AllocationAlgorithm):
         cfg = shadow.config
         pos = shadow.current_floor
         src = request.src
-        req_dir = request.direction()
         per_stop_overhead = (
             cfg.door_open_s + cfg.boarding_time_s.mean + cfg.door_close_s
         )
-
-        # Idle car travels directly to src
         if shadow.direction == DIRECTION_IDLE or not shadow.stop_queue:
             travel = KinematicsEngine.travel_time(
                 distance_floors=float(abs(src - pos)),
@@ -76,45 +121,13 @@ class SCANAlgorithm(AllocationAlgorithm):
             )
             return travel + cfg.door_open_s
 
-        if shadow.direction == DIRECTION_UP:
-            top_stop = max(shadow.stop_queue + [pos])
-            if src >= pos and req_dir == DIRECTION_UP:
-                # Same direction and ahead on current upward sweep
-                intermediate_stops = len(
-                    [fl for fl in shadow.stop_queue if pos < fl < src]
-                )
-                sweep_distance = float(src - pos)
-            else:
-                # Finish upward sweep to top_stop, then reverse down to src
-                intermediate_stops = (
-                    len([fl for fl in shadow.stop_queue if fl > pos])
-                    + len(
-                        [fl for fl in shadow.stop_queue if src < fl < top_stop]
-                    )
-                    + OPPOSITE_DIRECTION_PENALTY_STOPS
-                )
-                sweep_distance = float((top_stop - pos) + abs(top_stop - src))
-        else:
-            bottom_stop = min(shadow.stop_queue + [pos])
-            if src <= pos and req_dir == DIRECTION_DOWN:
-                # Same direction and ahead on current downward sweep
-                intermediate_stops = len(
-                    [fl for fl in shadow.stop_queue if src < fl < pos]
-                )
-                sweep_distance = float(pos - src)
-            else:
-                # Finish downward sweep to bottom_stop, then reverse up to src
-                intermediate_stops = (
-                    len([fl for fl in shadow.stop_queue if fl < pos])
-                    + len(
-                        [fl for fl in shadow.stop_queue if bottom_stop < fl < src]
-                    )
-                    + OPPOSITE_DIRECTION_PENALTY_STOPS
-                )
-                sweep_distance = float(
-                    (pos - bottom_stop) + abs(src - bottom_stop)
-                )
-
+        sweep_distance, intermediate_stops = cls._compute_sweep_metrics(
+            pos=pos,
+            direction=shadow.direction,
+            stop_queue=shadow.stop_queue,
+            src=src,
+            req_dir=request.direction(),
+        )
         travel = KinematicsEngine.travel_time(
             distance_floors=sweep_distance,
             max_speed=cfg.max_speed_floors_per_s,
@@ -174,14 +187,17 @@ class SCANAlgorithm(AllocationAlgorithm):
         with_capacity = [
             shadow for shadow in eligible if shadow.has_capacity_for_additional()
         ]
-        candidates = with_capacity if with_capacity else eligible
+        candidates = sorted(
+            with_capacity if with_capacity else eligible,
+            key=lambda item: item.elevator_id,
+        )
 
-        best_shadow: ShadowElevator = candidates[FIRST_CANDIDATE_INDEX]
+        best_shadow: ShadowElevator = candidates[FIRST_INDEX]
         best_eta: float = INFINITE_COST
 
-        for shadow in sorted(candidates, key=lambda item: item.elevator_id):
+        for shadow in candidates:
             eta = self._estimate_scan_pickup_eta(shadow, request)
-            if eta < best_eta:
+            if eta < best_eta - FLOAT_TOLERANCE:
                 best_eta = eta
                 best_shadow = shadow
 
