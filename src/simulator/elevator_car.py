@@ -10,11 +10,14 @@ from src.constants import (
     DIRECTION_DOWN,
     DIRECTION_IDLE,
     DIRECTION_UP,
+    FIRST_INDEX,
     FLOAT_TOLERANCE,
     INITIAL_LOAD_KG,
     INITIAL_PASSENGER_COUNT,
     INITIAL_SIMULATION_TIME_S,
     SINGLE_PERSON_STEP,
+    UNIT_STEP,
+    ZERO_DISTANCE_FLOORS,
     ZERO_INT,
     ZERO_VELOCITY_FLOORS_PER_S,
 )
@@ -27,8 +30,8 @@ from src.models import (
 )
 from src.physics import KinematicsEngine, MotionSample
 
-FIRST_QUEUE_INDEX: Final[int] = 0
-VERSION_STEP: Final[int] = 1
+FIRST_QUEUE_INDEX: Final[int] = FIRST_INDEX
+VERSION_STEP: Final[int] = UNIT_STEP
 
 
 @dataclass(frozen=True)
@@ -63,6 +66,7 @@ class AnimationSegment:
         start_floor (float): Continuous floor position at segment start.
         end_floor (float): Continuous floor position at segment end.
         initial_speed_floors_per_s (float): Initial speed magnitude at segment start.
+        final_speed_floors_per_s (float): Final speed magnitude at segment end (non-zero on mid-flight diversion).
         status (ElevatorStatus): Operational state during this segment.
         persons (int): Onboard passenger count during this segment.
         load_kg (float): Onboard cabin weight in kg during this segment.
@@ -81,6 +85,7 @@ class AnimationSegment:
     persons: int
     load_kg: float
     onboard_destinations: tuple[int, ...] = ()
+    final_speed_floors_per_s: float = ZERO_VELOCITY_FLOORS_PER_S
 
     def to_dict(self) -> dict[str, Any]:
         """
@@ -98,6 +103,7 @@ class AnimationSegment:
             "start_floor": self.start_floor,
             "end_floor": self.end_floor,
             "initial_speed_floors_per_s": self.initial_speed_floors_per_s,
+            "final_speed_floors_per_s": self.final_speed_floors_per_s,
             "status": self.status.value,
             "persons": self.persons,
             "load_kg": self.load_kg,
@@ -152,7 +158,7 @@ class ElevatorCar:
         # Utilization telemetry
         self.served_passengers: int = INITIAL_PASSENGER_COUNT
         self.total_stops: int = ZERO_INT
-        self.total_floors_traveled_f: float = INITIAL_LOAD_KG
+        self.total_floors_traveled_f: float = ZERO_DISTANCE_FLOORS
         self.peak_persons: int = INITIAL_PASSENGER_COUNT
 
     @property
@@ -268,6 +274,74 @@ class ElevatorCar:
             bool(queue) for queue in self.waiting_by_floor.values()
         )
 
+    def _is_reachable_ahead(
+        self,
+        floor: int,
+        pos: float,
+        vel: float,
+        going_up: bool,
+    ) -> bool:
+        """
+        Check whether a stop floor lies ahead in the sweep direction and is
+        safely reachable within current braking distance when moving.
+
+        Input:
+            floor (int): Candidate integer stop floor.
+            pos (float): Current continuous floor position.
+            vel (float): Current signed velocity in floors/s.
+            going_up (bool): True for upward sweep, False for downward sweep.
+        Output:
+            bool: True if floor can be served in the current directional pass.
+        """
+        in_dir = (
+            floor >= pos - FLOAT_TOLERANCE
+            if going_up
+            else floor <= pos + FLOAT_TOLERANCE
+        )
+        if not in_dir:
+            return False
+        if self.status != ElevatorStatus.MOVING:
+            return True
+        return KinematicsEngine.can_stop_at_floor(
+            pos, floor, vel, self.config.acceleration_floors_per_s2
+        )
+
+    def _order_directional_stops(
+        self,
+        active_set: set[int],
+        pos: float,
+        vel: float,
+    ) -> list[int]:
+        """
+        Sort active stop floors according to the LOOK sweep algorithm and flip
+        self.direction when no stops remain ahead.
+
+        Input:
+            active_set (set[int]): Required stops excluding any deferred current floor.
+            pos (float): Current continuous floor position.
+            vel (float): Current signed velocity in floors/s.
+        Output:
+            list[int]: Ordered LOOK stop sequence.
+        """
+        if self.direction == DIRECTION_IDLE:
+            nearest = min(active_set, key=lambda fl: (abs(fl - pos), -fl))
+            self.direction = (
+                DIRECTION_DOWN if nearest < pos - FLOAT_TOLERANCE else DIRECTION_UP
+            )
+        going_up = self.direction == DIRECTION_UP
+        ahead = sorted(
+            (fl for fl in active_set if self._is_reachable_ahead(fl, pos, vel, going_up)),
+            reverse=not going_up,
+        )
+        ahead_set = set(ahead)
+        behind = sorted(
+            (fl for fl in active_set if fl not in ahead_set),
+            reverse=going_up,
+        )
+        if not ahead and behind:
+            self.direction = DIRECTION_DOWN if going_up else DIRECTION_UP
+        return ahead + behind
+
     def rebuild_stop_queue(
         self,
         time_s: float,
@@ -288,7 +362,6 @@ class ElevatorCar:
         for floor, waiting_list in self.waiting_by_floor.items():
             if waiting_list:
                 required_floors.add(floor)
-
         if not required_floors:
             self.stop_queue = []
             if self.status == ElevatorStatus.IDLE:
@@ -296,78 +369,20 @@ class ElevatorCar:
             return
 
         sample = self.sample_at(time_s)
-        pos = sample.position_floor
-        vel = sample.velocity_floors_per_s
-
         deferred: list[int] = []
         active_set = set(required_floors)
         if (
             defer_current_floor
             and self.current_floor in active_set
-            and len(active_set) > SINGLE_PERSON_STEP
+            and len(active_set) > UNIT_STEP
         ):
             active_set.remove(self.current_floor)
             deferred.append(self.current_floor)
 
-        # Determine sweep direction when idle or stopped without direction
-        if self.direction == DIRECTION_IDLE:
-            nearest = min(
-                active_set,
-                key=lambda fl: (abs(fl - pos), -fl),
-            )
-            if nearest > pos + FLOAT_TOLERANCE:
-                self.direction = DIRECTION_UP
-            elif nearest < pos - FLOAT_TOLERANCE:
-                self.direction = DIRECTION_DOWN
-            else:
-                self.direction = DIRECTION_UP
-
-        if self.direction == DIRECTION_UP:
-            ahead = sorted(
-                fl
-                for fl in active_set
-                if fl >= pos - FLOAT_TOLERANCE
-                and (
-                    self.status != ElevatorStatus.MOVING
-                    or KinematicsEngine.can_stop_at_floor(
-                        pos,
-                        fl,
-                        vel,
-                        self.config.acceleration_floors_per_s2,
-                    )
-                )
-            )
-            behind = sorted(
-                (fl for fl in active_set if fl not in ahead),
-                reverse=True,
-            )
-            ordered = ahead + behind + deferred
-            if not ahead and behind:
-                self.direction = DIRECTION_DOWN
-        else:
-            ahead = sorted(
-                (
-                    fl
-                    for fl in active_set
-                    if fl <= pos + FLOAT_TOLERANCE
-                    and (
-                        self.status != ElevatorStatus.MOVING
-                        or KinematicsEngine.can_stop_at_floor(
-                            pos,
-                            fl,
-                            vel,
-                            self.config.acceleration_floors_per_s2,
-                        )
-                    )
-                ),
-                reverse=True,
-            )
-            behind = sorted(fl for fl in active_set if fl not in ahead)
-            ordered = ahead + behind + deferred
-            if not ahead and behind:
-                self.direction = DIRECTION_UP
-
-        self.stop_queue = ordered
+        ordered = self._order_directional_stops(
+            active_set, sample.position_floor, sample.velocity_floors_per_s
+        )
+        self.stop_queue = ordered + deferred
 
     def start_leg(
         self,

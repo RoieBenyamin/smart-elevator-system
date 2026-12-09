@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-from typing import Final
-
 from src.algorithms.base import AllocationAlgorithm, ShadowElevator
-from src.constants import ALGO_FCFS, INFINITE_COST, ZERO_FLOAT
+from src.constants import (
+    ALGO_FCFS,
+    FIRST_INDEX,
+    FLOAT_TOLERANCE,
+    INFINITE_COST,
+    LAST_INDEX,
+)
 from src.models import Request, Response
 from src.physics import KinematicsEngine
-
-FIRST_CANDIDATE_INDEX: Final[int] = 0
-LAST_STOP_INDEX: Final[int] = -1
 
 
 class FCFSAlgorithm(AllocationAlgorithm):
@@ -60,7 +61,6 @@ class FCFSAlgorithm(AllocationAlgorithm):
             cfg.door_open_s + cfg.boarding_time_s.mean + cfg.door_close_s
         )
 
-        # Traverse existing queued stops in FIFO order
         for stop in shadow.stop_queue:
             if stop != current_floor:
                 current_t += KinematicsEngine.travel_time(
@@ -71,7 +71,6 @@ class FCFSAlgorithm(AllocationAlgorithm):
                 current_floor = stop
             current_t += stop_service_s
 
-        # Append pickup at request.src then dropoff at request.dst
         if request.src != current_floor:
             current_t += KinematicsEngine.travel_time(
                 distance_floors=float(abs(request.src - current_floor)),
@@ -103,31 +102,27 @@ class FCFSAlgorithm(AllocationAlgorithm):
         with_capacity = [
             shadow for shadow in eligible if shadow.has_capacity_for_additional()
         ]
-        candidates = with_capacity if with_capacity else eligible
+        candidates = sorted(
+            with_capacity if with_capacity else eligible,
+            key=lambda item: item.elevator_id,
+        )
 
-        best_shadow: ShadowElevator = candidates[FIRST_CANDIDATE_INDEX]
+        best_shadow: ShadowElevator = candidates[FIRST_INDEX]
         best_score: float = INFINITE_COST
 
-        for shadow in sorted(candidates, key=lambda item: item.elevator_id):
+        for shadow in candidates:
             eta = self._estimate_fifo_completion_time(shadow, request)
-            if eta < best_score:
+            if eta < best_score - FLOAT_TOLERANCE:
                 best_score = eta
                 best_shadow = shadow
 
-        # Update internal FIFO shadow model immediately (online irrevocability)
         if (
             not best_shadow.stop_queue
-            or best_shadow.stop_queue[LAST_STOP_INDEX] != request.src
+            or best_shadow.stop_queue[LAST_INDEX] != request.src
         ):
             best_shadow.stop_queue.append(request.src)
-        if best_shadow.stop_queue[LAST_STOP_INDEX] != request.dst:
+        if best_shadow.stop_queue[LAST_INDEX] != request.dst:
             best_shadow.stop_queue.append(request.dst)
-        best_shadow.available_time_s = max(
-            ZERO_FLOAT,
-            best_score
-            + best_shadow.config.boarding_time_s.mean
-            + best_shadow.config.door_close_s,
-        )
         best_shadow.register_assignment(request)
 
         return Response(

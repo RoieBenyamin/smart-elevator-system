@@ -50,6 +50,7 @@ def _make_single_car_config(
     max_persons: int = MAX_PERSONS_TEN,
     max_weight_kg: float = WEIGHT_STANDARD_KG,
     boarding_std: float = BOARDING_STD_ZERO,
+    seed: int = SEED_DETERMINISTIC,
 ) -> SimulationConfig:
     """
     Build a deterministic single-elevator SimulationConfig for exact analytical checks.
@@ -58,11 +59,12 @@ def _make_single_car_config(
         max_persons (int): Cabin person limit.
         max_weight_kg (float): Cabin weight limit in kg.
         boarding_std (float): Standard deviation for boarding_time_s.
+        seed (int): Deterministic RNG seed for boarding_time_s sampling.
     Output:
         SimulationConfig: Validated single-elevator SimulationConfig.
     """
     raw: dict[str, Any] = {
-        "seed": SEED_DETERMINISTIC,
+        "seed": seed,
         "building": {
             "name": "Test Tower",
             "floors": {"min": FLOOR_ZERO, "max": FLOOR_TEN},
@@ -220,9 +222,68 @@ def test_full_elevator_triggers_deterministic_section_9_retry() -> None:
         EventType.PICKUP,
         EventType.DROPOFF,
     }
-    assert result.summary.avg_end_to_end_passenger_time_s >= (
-        result.summary.avg_total_time_s
+    # Passenger-level KPIs: R2's clock starts at its original call (t=0), not
+    # at the retry, so the worst total time is R2_retry1's DROPOFF - 0.
+    retry_dropoff = next(
+        r.time_s for r in retry_rows if r.event == EventType.DROPOFF
     )
+    assert result.summary.max_total_time_s == pytest.approx(retry_dropoff - TIME_ZERO)
+    assert result.summary.avg_total_time_s == pytest.approx(
+        result.summary.avg_waiting_time_s + result.summary.avg_ride_time_s
+    )
+
+
+@pytest.mark.integration
+def test_different_seeds_vary_boarding_times_and_heavy_burst_survives() -> None:
+    """
+    Verify (1) two different config seeds with boarding_std > 0 produce different
+    boarding/dropoff timestamps on identical requests while staying individually
+    repeatable, and (2) 25 simultaneous requests on a max_persons=1 car complete
+    without tripping a false-positive overflow crash.
+
+    Input:
+        None.
+    Output:
+        None: Raises AssertionError if seed variance or heavy-burst survival fails.
+    """
+    seed_a: int = 1
+    seed_b: int = 2
+    stochastic_std_s: float = 0.6
+    burst_count: int = 25
+
+    cfg_a = _make_single_car_config(seed=seed_a, boarding_std=stochastic_std_s)
+    cfg_b = _make_single_car_config(seed=seed_b, boarding_std=stochastic_std_s)
+    reqs = [
+        Request(
+            request_id=f"R{idx}",
+            time_s=TIME_ZERO,
+            src=FLOOR_ZERO,
+            dst=FLOOR_FOUR,
+        )
+        for idx in range(MAX_PERSONS_ONE, MAX_PERSONS_TEN)
+    ]
+
+    res_a1 = SimulationEngine(cfg_a, SimpleRoundRobinAllocator()).run(reqs)
+    res_a2 = SimulationEngine(cfg_a, SimpleRoundRobinAllocator()).run(reqs)
+    res_b = SimulationEngine(cfg_b, SimpleRoundRobinAllocator()).run(reqs)
+    assert res_a1.output_csv_text == res_a2.output_csv_text
+    assert res_a1.output_csv_text != res_b.output_csv_text
+
+    # 25 simultaneous passengers on a single 1-person elevator must all complete
+    tiny_car_cfg = _make_single_car_config(max_persons=MAX_PERSONS_ONE)
+    burst_reqs = [
+        Request(
+            request_id=f"B{idx}",
+            time_s=TIME_ZERO,
+            src=FLOOR_ZERO,
+            dst=FLOOR_FOUR,
+        )
+        for idx in range(MAX_PERSONS_ONE, burst_count + MAX_PERSONS_ONE)
+    ]
+    burst_res = SimulationEngine(tiny_car_cfg, SimpleRoundRobinAllocator()).run(
+        burst_reqs
+    )
+    assert burst_res.summary.completed_requests == burst_count
 
 
 @pytest.mark.integration

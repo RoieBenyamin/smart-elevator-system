@@ -15,8 +15,11 @@ from fastapi.staticfiles import StaticFiles
 
 from src.algorithms import AlgorithmFactory
 from src.constants import (
+    BYTES_PER_MEGABYTE,
     CSV_DELIMITER,
     CSV_ENCODING,
+    CSV_ENCODING_BOM_SAFE,
+    CSV_LINE_TERMINATOR,
     HTTP_STATUS_BAD_GATEWAY,
     HTTP_STATUS_BAD_REQUEST,
     HTTP_STATUS_UNPROCESSABLE,
@@ -27,6 +30,7 @@ from src.constants import (
     WEB_UPLOAD_OVERFLOW_BYTE,
     ZERO_FLOAT,
 )
+from src.esp32 import ESP32TransportError
 from src.generator import RequestGenerator, TrafficProfile
 from src.models import OutputRow, Request, SimulationConfig
 from src.simulator import SimulationEngine, SimulationResult
@@ -52,7 +56,9 @@ def _requests_to_csv_text(requests: list[Request]) -> str:
     """
     ordered = sorted(requests, key=lambda req: (req.time_s, req.request_id))
     buffer = io.StringIO()
-    writer = csv.writer(buffer, delimiter=CSV_DELIMITER, lineterminator="\n")
+    writer = csv.writer(
+        buffer, delimiter=CSV_DELIMITER, lineterminator=CSV_LINE_TERMINATOR
+    )
     writer.writerow(REQUESTS_CSV_HEADERS)
     for req in ordered:
         writer.writerow(req.to_csv_row())
@@ -106,31 +112,57 @@ def _serialize_simulation_result(
     }
 
 
-def create_app() -> FastAPI:
+async def _read_bounded_upload(file: UploadFile, label: str) -> str:
     """
-    Construct and configure the FastAPI application for the Smart Elevator Web GUI.
+    Read an uploaded UTF-8 (BOM-safe) file enforcing WEB_MAX_UPLOAD_FILE_BYTES.
 
     Input:
-        None.
+        file (UploadFile): Uploaded file stream from FastAPI.
+        label (str): Human-readable filename label for error messages.
     Output:
-        FastAPI: Configured ASGI application with static assets and REST API routes.
+        str: Decoded UTF-8 text content.
     """
-    app = FastAPI(
-        title="Smart Elevator Allocation System",
-        description="Interactive 60 FPS Elevator Simulator, Destination Dispatch Optimizer & Algorithm Race UI",
-        version="1.0.0",
+    raw_bytes = await file.read(
+        WEB_MAX_UPLOAD_FILE_BYTES + WEB_UPLOAD_OVERFLOW_BYTE
     )
-    validator = ContractValidator()
-
-    if WEB_STATIC_DIR.is_dir():
-        app.mount(
-            "/static",
-            StaticFiles(directory=str(WEB_STATIC_DIR)),
-            name="static",
+    if len(raw_bytes) > WEB_MAX_UPLOAD_FILE_BYTES:
+        limit_mb = WEB_MAX_UPLOAD_FILE_BYTES // BYTES_PER_MEGABYTE
+        raise HTTPException(
+            status_code=HTTP_STATUS_BAD_REQUEST,
+            detail=f"Uploaded {label} exceeds {limit_mb} MB size limit.",
         )
+    try:
+        return raw_bytes.decode(CSV_ENCODING_BOM_SAFE)
+    except UnicodeDecodeError as exc:
+        raise HTTPException(
+            status_code=HTTP_STATUS_BAD_REQUEST,
+            detail=f"Invalid UTF-8 file '{label}': {exc}",
+        ) from exc
 
-    @app.get("/")
-    def serve_index() -> FileResponse:
+
+class _WebAPIController:
+    """
+    Stateless FastAPI route controller holding only a reusable ContractValidator.
+    Every simulation creates isolated engine and allocator instances per request.
+
+    Input:
+        validator (ContractValidator): Shared read-only contract validator.
+    Output:
+        _WebAPIController: Controller exposing typed FastAPI endpoint handlers.
+    """
+
+    def __init__(self, validator: ContractValidator) -> None:
+        """
+        Store the shared immutable ContractValidator reference.
+
+        Input:
+            validator (ContractValidator): Compiled JSON Schema + Section-13 validator.
+        Output:
+            None.
+        """
+        self._validator = validator
+
+    def serve_index(self) -> FileResponse:
         """
         Serve the main single-page Web GUI HTML document.
 
@@ -139,11 +171,11 @@ def create_app() -> FastAPI:
         Output:
             FileResponse: src/web/static/index.html.
         """
-        index_path = WEB_STATIC_DIR / "index.html"
-        return FileResponse(path=str(index_path), media_type="text/html")
+        return FileResponse(
+            path=str(WEB_STATIC_DIR / "index.html"), media_type="text/html"
+        )
 
-    @app.get("/api/health")
-    def api_health() -> dict[str, Any]:
+    def api_health(self) -> dict[str, Any]:
         """
         Report backend health status and currently registered algorithms.
 
@@ -158,8 +190,7 @@ def create_app() -> FastAPI:
             "profiles": [profile.value for profile in TrafficProfile],
         }
 
-    @app.get("/api/presets")
-    def api_presets() -> dict[str, Any]:
+    def api_presets(self) -> dict[str, Any]:
         """
         Return all built-in contract-validated building presets.
 
@@ -170,8 +201,9 @@ def create_app() -> FastAPI:
         """
         return {"presets": load_building_presets()}
 
-    @app.post("/api/validate-config")
-    def api_validate_config(payload: ValidateConfigPayload) -> dict[str, Any]:
+    def api_validate_config(
+        self, payload: ValidateConfigPayload
+    ) -> dict[str, Any]:
         """
         Validate a raw SimulationConfig JSON payload against Schema + Section-13 rules.
 
@@ -181,13 +213,11 @@ def create_app() -> FastAPI:
             dict[str, Any]: Validation confirmation and parsed building metadata summary.
         """
         try:
-            config = validator.validate_config_dict(payload.config)
+            config = self._validator.validate_config_dict(payload.config)
         except ContractValidationError as exc:
             raise HTTPException(
-                status_code=HTTP_STATUS_UNPROCESSABLE,
-                detail=str(exc),
+                status_code=HTTP_STATUS_UNPROCESSABLE, detail=str(exc)
             ) from exc
-
         return {
             "valid": True,
             "building_name": config.building.name,
@@ -196,9 +226,8 @@ def create_app() -> FastAPI:
             "seed": config.seed,
         }
 
-    @app.post("/api/upload-config")
     async def api_upload_config(
-        file: UploadFile = File(...),
+        self, file: UploadFile = File(...)
     ) -> dict[str, Any]:
         """
         Accept an uploaded config.json file and strictly validate it against CONTRACT.md.
@@ -208,28 +237,21 @@ def create_app() -> FastAPI:
         Output:
             dict[str, Any]: Validated config dictionary and summary metadata.
         """
-        raw_bytes = await file.read(
-            WEB_MAX_UPLOAD_FILE_BYTES + WEB_UPLOAD_OVERFLOW_BYTE
-        )
-        if len(raw_bytes) > WEB_MAX_UPLOAD_FILE_BYTES:
-            raise HTTPException(
-                status_code=HTTP_STATUS_BAD_REQUEST,
-                detail="Uploaded config.json exceeds 5 MB size limit.",
-            )
+        text = await _read_bounded_upload(file, "config.json")
         try:
-            parsed = json.loads(raw_bytes.decode(CSV_ENCODING))
-            config = validator.validate_config_dict(parsed)
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            parsed = json.loads(text)
+            if not isinstance(parsed, dict):
+                raise ContractValidationError("config.json root must be a JSON object.")
+            config = self._validator.validate_config_dict(parsed)
+        except json.JSONDecodeError as exc:
             raise HTTPException(
                 status_code=HTTP_STATUS_BAD_REQUEST,
                 detail=f"Invalid JSON file: {exc}",
             ) from exc
         except ContractValidationError as exc:
             raise HTTPException(
-                status_code=HTTP_STATUS_UNPROCESSABLE,
-                detail=str(exc),
+                status_code=HTTP_STATUS_UNPROCESSABLE, detail=str(exc)
             ) from exc
-
         return {
             "valid": True,
             "filename": file.filename,
@@ -238,8 +260,8 @@ def create_app() -> FastAPI:
             "elevator_count": len(config.building.elevators),
         }
 
-    @app.post("/api/upload-requests")
     async def api_upload_requests(
+        self,
         file: UploadFile = File(...),
         config_json: str = Form(...),
     ) -> dict[str, Any]:
@@ -253,47 +275,32 @@ def create_app() -> FastAPI:
         Output:
             dict[str, Any]: Validated request list and CSV text.
         """
-        raw_bytes = await file.read(
-            WEB_MAX_UPLOAD_FILE_BYTES + WEB_UPLOAD_OVERFLOW_BYTE
-        )
-        if len(raw_bytes) > WEB_MAX_UPLOAD_FILE_BYTES:
-            raise HTTPException(
-                status_code=HTTP_STATUS_BAD_REQUEST,
-                detail="Uploaded requests.csv exceeds 5 MB size limit.",
-            )
+        csv_text = await _read_bounded_upload(file, "requests.csv")
         try:
-            config = validator.validate_config_dict(json.loads(config_json))
-            csv_text = raw_bytes.decode(CSV_ENCODING)
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            config = self._validator.validate_config_dict(json.loads(config_json))
+        except json.JSONDecodeError as exc:
             raise HTTPException(
                 status_code=HTTP_STATUS_BAD_REQUEST,
-                detail=f"Invalid upload payload: {exc}",
+                detail=f"Invalid config_json payload: {exc}",
             ) from exc
         except ContractValidationError as exc:
             raise HTTPException(
-                status_code=HTTP_STATUS_UNPROCESSABLE,
-                detail=str(exc),
+                status_code=HTTP_STATUS_UNPROCESSABLE, detail=str(exc)
             ) from exc
 
         with tempfile.NamedTemporaryFile(
-            mode="w",
-            suffix=".csv",
-            encoding=CSV_ENCODING,
-            delete=False,
+            mode="w", suffix=".csv", encoding=CSV_ENCODING, delete=False
         ) as tmp:
             tmp.write(csv_text)
             tmp_path = Path(tmp.name)
-
         try:
-            requests = validator.validate_requests_csv(tmp_path, config)
+            requests = self._validator.validate_requests_csv(tmp_path, config)
         except ContractValidationError as exc:
             raise HTTPException(
-                status_code=HTTP_STATUS_UNPROCESSABLE,
-                detail=str(exc),
+                status_code=HTTP_STATUS_UNPROCESSABLE, detail=str(exc)
             ) from exc
         finally:
             tmp_path.unlink(missing_ok=True)
-
         return {
             "valid": True,
             "filename": file.filename,
@@ -302,9 +309,8 @@ def create_app() -> FastAPI:
             "requests_csv": _requests_to_csv_text(requests),
         }
 
-    @app.post("/api/generate-requests")
     def api_generate_requests(
-        payload: GenerateRequestsPayload,
+        self, payload: GenerateRequestsPayload
     ) -> dict[str, Any]:
         """
         Deterministically generate traffic requests from the supplied config and profile.
@@ -315,20 +321,16 @@ def create_app() -> FastAPI:
             dict[str, Any]: Generated Request list and exact requests.csv string.
         """
         try:
-            config = validator.validate_config_dict(payload.config)
+            config = self._validator.validate_config_dict(payload.config)
             profile = TrafficProfile(payload.profile)
             generator = RequestGenerator(config=config, seed=payload.seed)
             requests = generator.generate(
-                count=payload.count,
-                duration_s=payload.duration_s,
-                profile=profile,
+                count=payload.count, duration_s=payload.duration_s, profile=profile
             )
         except (ContractValidationError, ValueError) as exc:
             raise HTTPException(
-                status_code=HTTP_STATUS_UNPROCESSABLE,
-                detail=str(exc),
+                status_code=HTTP_STATUS_UNPROCESSABLE, detail=str(exc)
             ) from exc
-
         return {
             "count": len(requests),
             "seed": generator.seed,
@@ -337,8 +339,47 @@ def create_app() -> FastAPI:
             "requests_csv": _requests_to_csv_text(requests),
         }
 
-    @app.post("/api/simulate")
-    def api_simulate(payload: SimulatePayload) -> dict[str, Any]:
+    def _run_validated_sim(
+        self,
+        config: SimulationConfig,
+        requests: list[Request],
+        algorithm_name: str,
+        esp32_url: str | None = None,
+    ) -> SimulationResult:
+        """
+        Execute one isolated simulation run and translate domain/transport errors
+        into exact HTTP status codes (422 for domain/simulation errors, 502 for ESP32).
+
+        Input:
+            config (SimulationConfig): Validated building configuration.
+            requests (list[Request]): Validated passenger request list.
+            algorithm_name (str): Algorithm identifier.
+            esp32_url (str | None): Optional ESP32 URL for remote execution.
+        Output:
+            SimulationResult: Completed simulation bundle.
+        """
+        try:
+            allocator = AlgorithmFactory.create(algorithm_name, esp32_url=esp32_url)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=HTTP_STATUS_UNPROCESSABLE, detail=str(exc)
+            ) from exc
+        try:
+            return SimulationEngine(
+                config=config, allocator=allocator, validator=self._validator
+            ).run(requests)
+        except ESP32TransportError as exc:
+            raise HTTPException(
+                status_code=HTTP_STATUS_BAD_GATEWAY, detail=str(exc)
+            ) from exc
+        except (ContractValidationError, ValueError, RuntimeError) as exc:
+            raise HTTPException(
+                status_code=HTTP_STATUS_UNPROCESSABLE, detail=str(exc)
+            ) from exc
+        finally:
+            allocator.close()
+
+    def api_simulate(self, payload: SimulatePayload) -> dict[str, Any]:
         """
         Run a complete discrete-event simulation for one algorithm (local or ESP32)
         and return KPIs, output_rows, 60 FPS trace_segments, and output.csv text.
@@ -349,50 +390,24 @@ def create_app() -> FastAPI:
             dict[str, Any]: Serialized SimulationResult bundle.
         """
         try:
-            config = validator.validate_config_dict(payload.config)
+            config = self._validator.validate_config_dict(payload.config)
             requests = [
-                validator.validate_request(item, config)
+                self._validator.validate_request(item, config)
                 for item in payload.requests
             ]
-            allocator = AlgorithmFactory.create(
-                payload.algorithm,
-                esp32_url=payload.esp32_url,
-            )
         except (ContractValidationError, ValueError) as exc:
             raise HTTPException(
-                status_code=HTTP_STATUS_UNPROCESSABLE,
-                detail=str(exc),
+                status_code=HTTP_STATUS_UNPROCESSABLE, detail=str(exc)
             ) from exc
-
-        try:
-            engine = SimulationEngine(
-                config=config,
-                allocator=allocator,
-                validator=validator,
-            )
-            result = engine.run(requests)
-        except ContractValidationError as exc:
-            raise HTTPException(
-                status_code=HTTP_STATUS_UNPROCESSABLE,
-                detail=str(exc),
-            ) from exc
-        except RuntimeError as exc:
-            raise HTTPException(
-                status_code=HTTP_STATUS_BAD_GATEWAY,
-                detail=str(exc),
-            ) from exc
-        finally:
-            close_fn = getattr(allocator, "close", None)
-            if callable(close_fn):
-                close_fn()
-
+        result = self._run_validated_sim(
+            config, requests, payload.algorithm, esp32_url=payload.esp32_url
+        )
         return _serialize_simulation_result(result, config)
 
-    @app.post("/api/race")
-    def api_race(payload: RacePayload) -> dict[str, Any]:
+    def api_race(self, payload: RacePayload) -> dict[str, Any]:
         """
         Execute synchronized Algorithm Race mode comparing multiple algorithms
-        (e.g., FCFS vs SCAN vs Smart Destination Dispatch) on identical inputs.
+        on identical inputs with full per-run state isolation.
 
         Input:
             payload (RacePayload): Config, requests, and list of algorithm names.
@@ -400,77 +415,50 @@ def create_app() -> FastAPI:
             dict[str, Any]: Synchronized multi-algorithm results, max_end_time_s, and ranking.
         """
         try:
-            config = validator.validate_config_dict(payload.config)
+            config = self._validator.validate_config_dict(payload.config)
             requests = [
-                validator.validate_request(item, config)
+                self._validator.validate_request(item, config)
                 for item in payload.requests
             ]
             unique_algos = list(dict.fromkeys(payload.algorithms))
             if not unique_algos:
                 raise ValueError("Race mode requires at least one algorithm.")
-            allocators = [
-                AlgorithmFactory.create(name) for name in unique_algos
-            ]
         except (ContractValidationError, ValueError) as exc:
             raise HTTPException(
-                status_code=HTTP_STATUS_UNPROCESSABLE,
-                detail=str(exc),
+                status_code=HTTP_STATUS_UNPROCESSABLE, detail=str(exc)
             ) from exc
 
         runs: dict[str, dict[str, Any]] = {}
-        max_end_time_s: float = ZERO_FLOAT
         leaderboard: list[dict[str, Any]] = []
-
-        for allocator in allocators:
-            try:
-                engine = SimulationEngine(
-                    config=config,
-                    allocator=allocator,
-                    validator=validator,
-                )
-                result = engine.run(requests)
-            except ContractValidationError as exc:
-                raise HTTPException(
-                    status_code=HTTP_STATUS_UNPROCESSABLE,
-                    detail=str(exc),
-                ) from exc
-            except RuntimeError as exc:
-                raise HTTPException(
-                    status_code=HTTP_STATUS_BAD_GATEWAY,
-                    detail=str(exc),
-                ) from exc
-            finally:
-                close_fn = getattr(allocator, "close", None)
-                if callable(close_fn):
-                    close_fn()
-            serialized = _serialize_simulation_result(result, config)
-            runs[allocator.name] = serialized
-            max_end_time_s = max(
-                max_end_time_s, result.summary.simulation_end_time_s
-            )
+        max_end_time_s: float = ZERO_FLOAT
+        for algo_name in unique_algos:
+            result = self._run_validated_sim(config, requests, algo_name)
+            s = result.summary
+            runs[s.algorithm_name] = _serialize_simulation_result(result, config)
+            max_end_time_s = max(max_end_time_s, s.simulation_end_time_s)
             leaderboard.append(
                 {
-                    "algorithm": allocator.name,
-                    "avg_total_time_s": result.summary.avg_total_time_s,
-                    "avg_waiting_time_s": result.summary.avg_waiting_time_s,
-                    "avg_ride_time_s": result.summary.avg_ride_time_s,
-                    "p95_total_time_s": result.summary.p95_total_time_s,
-                    "completed_requests": result.summary.completed_requests,
-                    "overflow_requeues": result.summary.overflow_requeues,
-                    "simulation_end_time_s": result.summary.simulation_end_time_s,
+                    "algorithm": s.algorithm_name,
+                    "avg_total_time_s": s.avg_total_time_s,
+                    "avg_waiting_time_s": s.avg_waiting_time_s,
+                    "avg_ride_time_s": s.avg_ride_time_s,
+                    "median_total_time_s": s.median_total_time_s,
+                    "p95_total_time_s": s.p95_total_time_s,
+                    "max_total_time_s": s.max_total_time_s,
+                    "completed_requests": s.completed_requests,
+                    "overflow_requeues": s.overflow_requeues,
+                    "simulation_end_time_s": s.simulation_end_time_s,
                 }
             )
-
         leaderboard.sort(key=lambda item: item["avg_total_time_s"])
         return {
-            "algorithms": [alloc.name for alloc in allocators],
+            "algorithms": list(runs.keys()),
             "max_end_time_s": max_end_time_s,
             "leaderboard": leaderboard,
             "runs": runs,
         }
 
-    @app.post("/api/export-csv")
-    def api_export_csv(payload: ExportCsvPayload) -> PlainTextResponse:
+    def api_export_csv(self, payload: ExportCsvPayload) -> PlainTextResponse:
         """
         Validate and stream a CONTRACT.md Section-12 output.csv download attachment.
 
@@ -481,27 +469,56 @@ def create_app() -> FastAPI:
         """
         try:
             validated_rows: list[OutputRow] = [
-                validator.validate_output_row(row_dict)
+                self._validator.validate_output_row(row_dict)
                 for row_dict in payload.output_rows
             ]
         except ContractValidationError as exc:
             raise HTTPException(
-                status_code=HTTP_STATUS_UNPROCESSABLE,
-                detail=str(exc),
+                status_code=HTTP_STATUS_UNPROCESSABLE, detail=str(exc)
             ) from exc
 
         buffer = io.StringIO()
-        writer = csv.writer(buffer, delimiter=CSV_DELIMITER, lineterminator="\n")
+        writer = csv.writer(
+            buffer, delimiter=CSV_DELIMITER, lineterminator=CSV_LINE_TERMINATOR
+        )
         writer.writerow(OUTPUT_CSV_HEADERS)
         for row in validated_rows:
             writer.writerow(row.to_csv_row())
-
         return PlainTextResponse(
             content=buffer.getvalue(),
             media_type="text/csv; charset=utf-8",
-            headers={
-                "Content-Disposition": 'attachment; filename="output.csv"'
-            },
+            headers={"Content-Disposition": 'attachment; filename="output.csv"'},
         )
 
+
+def create_app() -> FastAPI:
+    """
+    Construct and configure the FastAPI application for the Smart Elevator Web GUI.
+
+    Input:
+        None.
+    Output:
+        FastAPI: Configured ASGI application with static assets and REST API routes.
+    """
+    app = FastAPI(
+        title="Smart Elevator Allocation System",
+        description="Interactive 60 FPS Elevator Simulator, Destination Dispatch Optimizer & Algorithm Race UI",
+        version="1.0.0",
+    )
+    if WEB_STATIC_DIR.is_dir():
+        app.mount("/static", StaticFiles(directory=str(WEB_STATIC_DIR)), name="static")
+
+    ctrl = _WebAPIController(ContractValidator())
+    app.add_api_route("/", ctrl.serve_index, methods=["GET"])
+    app.add_api_route("/api/health", ctrl.api_health, methods=["GET"])
+    app.add_api_route("/api/presets", ctrl.api_presets, methods=["GET"])
+    app.add_api_route("/api/validate-config", ctrl.api_validate_config, methods=["POST"])
+    app.add_api_route("/api/upload-config", ctrl.api_upload_config, methods=["POST"])
+    app.add_api_route("/api/upload-requests", ctrl.api_upload_requests, methods=["POST"])
+    app.add_api_route(
+        "/api/generate-requests", ctrl.api_generate_requests, methods=["POST"]
+    )
+    app.add_api_route("/api/simulate", ctrl.api_simulate, methods=["POST"])
+    app.add_api_route("/api/race", ctrl.api_race, methods=["POST"])
+    app.add_api_route("/api/export-csv", ctrl.api_export_csv, methods=["POST"])
     return app

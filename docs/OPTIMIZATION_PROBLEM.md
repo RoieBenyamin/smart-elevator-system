@@ -4,9 +4,9 @@
 
 The **Smart Elevator Allocation Problem (SEAP)** is a real-time (**online**), multi-agent **Destination Dispatch** scheduling problem. Unlike legacy elevator banks where passengers only press an "Up" or "Down" hall button, a Destination Dispatch kiosk captures each passenger's exact target floor `dst` at the instant they call an elevator from `src`.
 
-Because both `src` and `dst` are known immediately upon request arrival, the central allocator (running either in the PC simulator or remotely on an ESP32 microcontroller over WiFi) can assign passengers heading to the **same or adjacent floors** to the same elevator car, dramatically reducing intermediate stops, door cycles, and overall passenger journey time.
+Because both `src` and `dst` are known immediately upon request arrival, the central allocator (running either in the PC simulator or remotely on an ESP32 microcontroller over WiFi) can assign passengers heading to the **same or adjacent floors** to the same elevator car, which reduces intermediate stops, door cycles, and passenger journey time.
 
-This specification is 100% aligned with [contracts/CONTRACT.md](../contracts/CONTRACT.md) and Assignment 3 (`I2SE_Exe3.docx`).
+This specification follows [contracts/CONTRACT.md](../contracts/CONTRACT.md) and Assignment 3 (`I2SE_Exe3.docx`). Simplifications are listed in [section 6](#6-modeling-assumptions-and-limitations).
 
 ---
 
@@ -51,7 +51,7 @@ Future requests $\{r_j \mid j > i\}$ are completely unknown to $\pi$.
 
 ## 3. Kinematic & Operational Dynamics
 
-### 3.1 Exact Linear Kinematics (`CONTRACT.md` Section 7)
+### 3.1 Linear Kinematics (`CONTRACT.md` Section 7)
 
 For a trip of floor distance $\Delta = |f_{\text{end}} - f_{\text{start}}| > 0$ starting and ending at zero velocity, elevator $e$ accelerates at $+a_e$ up to $v_e^{\max}$, cruises at $v_e^{\max}$ if distance permits, and decelerates symmetrically at $-a_e$:
 
@@ -62,11 +62,11 @@ For a trip of floor distance $\Delta = |f_{\text{end}} - f_{\text{start}}| > 0$ 
 - **Mid-flight minimum braking distance**: If elevator $e$ is currently travelling at speed $v \in (0, v_e^{\max}]$, it can only divert to an upcoming floor $f$ if the remaining distance satisfies:
   $$|f - x_e(t)| \ge d_{\text{brake}}(e, v) = \frac{v^2}{2 a_e}$$
 
-### 3.2 Stop Service, Dwell Time & Exact Output Timestamps (Section 12)
+### 3.2 Stop Service, Dwell Time & Output Timestamps (Section 12)
 
 When elevator $e$ arrives at a scheduled stop floor $f$ at $t_{\text{arr}}$:
 1. **Door Opening**: Doors open over $[t_{\text{arr}},\; t_{\text{open\_done}}]$ where $t_{\text{open\_done}} = t_{\text{arr}} + t_e^{\text{open}}$.
-2. **Event Timestamping**: Per `CONTRACT.md` Section 12, every passenger alighting (`DROPOFF`) or boarding (`PICKUP`) during this stop is logged in `output.csv` at the exact door-open completion timestamp $t_{\text{open\_done}}$, so all rows sharing `(elevator_id, floor, time_s)` identify a single physical stop.
+2. **Event Timestamping**: Per `CONTRACT.md` Section 12, every passenger alighting (`DROPOFF`) or boarding (`PICKUP`) during this stop is logged in `output.csv` at the door-open completion timestamp $t_{\text{open\_done}}$, so all rows sharing `(elevator_id, floor, time_s)` identify a single physical stop.
 3. **Alighting-Before-Boarding & Capacity Check**:
    - Onboard passengers whose destination is $f$ exit first, each consuming an independent draw from $B_e$ and freeing cabin capacity.
    - Waiting passengers assigned to $e$ at floor $f$ attempt to board in chronological order $(t_i^{\text{assign}}, \text{id}_i)$. Passenger $r_i$ (with standard engineering mass $w_{\text{pax}} = 75.0\text{ kg}$) can board if and only if:
@@ -78,7 +78,7 @@ When elevator $e$ arrives at a scheduled stop floor $f$ at $t_{\text{arr}}$:
 
 If elevator $e$ arrives at $s_i$ and remains unable to admit passenger $r_i$ after alighting completes:
 - The passenger immediately emits a fresh request $r_i'$ at $t_{\text{open\_done}}$ with deterministic retry identifier `<base_id>_retry<k>` (e.g. `R1_retry1`) up to a configured safety guard `MAX_OVERFLOW_RETRIES`.
-- The allocator receives $r_i'$ as a new online request and assigns an elevator with available capacity.
+- The allocator receives $r_i'$ as a new online request. Nothing guarantees that the chosen car will have room when it arrives; the passenger then retries again.
 
 ---
 
@@ -92,19 +92,16 @@ encoded strictly as `Response = {"request_id": r_i.request_id, "elevator_id": e.
 
 ### 4.2 Objective Function (`CONTRACT.md` Section 12)
 
-For every completed request $r_i$ with logged `output.csv` event timestamps (`ASSIGN`, `PICKUP`, `DROPOFF`) denoted $(t_i^{\text{assign}}, t_i^{\text{pickup}}, t_i^{\text{dropoff}})$:
+All times are measured **per passenger**. If the passenger's first car arrived full, they made one or more retry requests (Section 9) with new `request_id`s. For such a passenger, $t_i^{\text{assign}}$ is the time of the **original** call, and $t_i^{\text{pickup}}, t_i^{\text{dropoff}}$ are those of the leg that actually carried them. Without retries this is exactly the per-`request_id` calculation from `output.csv`; with retries it does not restart the clock, so an algorithm cannot look better by causing retries.
 - **Waiting Time (`PICKUP - ASSIGN`)**: $W_i = t_i^{\text{pickup}} - t_i^{\text{assign}}$
 - **Ride Time (`DROPOFF - PICKUP`)**: $U_i = t_i^{\text{dropoff}} - t_i^{\text{pickup}}$
 - **Total Journey Time (`DROPOFF - ASSIGN`, Primary Objective)**:
   $$J_i = W_i + U_i = t_i^{\text{dropoff}} - t_i^{\text{assign}}$$
 
-The global optimization objective is to minimize the **mean Total Journey Time** across all requests:
+The objective is to minimize the **mean total journey time** over all passengers:
 $$\min_{\pi} \; \bar{J}(\pi) = \frac{1}{|R|} \sum_{i=1}^{|R|} \left( t_i^{\text{dropoff}}(\pi) - t_i^{\text{assign}} \right)$$
 
-Secondary diagnostic KPIs tracked alongside $\bar{J}$:
-- Mean Waiting Time ($\bar{W}$) and Mean Ride Time ($\bar{U}$)
-- Tail latency: P95 and Max Total Journey Time ($\max_i J_i$)
-- End-to-End Passenger Journey Time (measuring from the *original* request call time to final dropoff across any Section-9 full-car retries) and `overflow_requeue_count` so no algorithm can game $\bar{J}$ by triggering overflows.
+- **Secondary KPIs** reported alongside $\bar{J}$: mean, median (P50), P95, and maximum of waiting time $W_i$, ride time $U_i$, and total journey time $J_i$ (with $\bar{J} = \bar{W} + \bar{U}$), plus the number of full-car overflow retries.
 
 ### 4.3 Hard Constraints
 
@@ -131,18 +128,42 @@ Secondary diagnostic KPIs tracked alongside $\bar{J}$:
 
 ### 5.2 Smart Destination Dispatch (Minimum Marginal Cost Insertion)
 
-Our primary algorithm (`SmartDestinationDispatchAlgorithm`) evaluates every eligible elevator $e \in E(r_i)$ by simulating the exact kinematic + door + expected boarding/alighting timeline of inserting $(s_i, d_i)$ into elevator $e$'s directional stop sequence $Q_e$:
+Our primary algorithm (`SmartDestinationDispatchAlgorithm`) evaluates every eligible elevator $e \in E(r_i)$ by simulating the kinematic, door and expected boarding/alighting timeline of inserting $(s_i, d_i)$ into elevator $e$'s directional stop sequence $Q_e$:
 
-1. **Candidate Filtering**: Restrict to $e \in E(r_i)$ whose simulated peak occupancy/weight along the candidate route respects both $C_e^{\text{persons}}$ and $C_e^{\text{kg}}$ (if all cars are currently saturated, gracefully fall back to the eligible car with earliest capacity clearance).
-2. **Directional Route Insertion**: Insert $s_i$ and $d_i$ (with $s_i$ strictly preceding $d_i$) into $Q_e$'s directional sweep structure (preserving existing onboard dropoffs and committed pickups).
+1. **Candidates**: every $e \in E(r_i)$ is evaluated. Cars whose simulated route would leave a passenger unable to board receive the large overflow penalty $\Phi_{\text{overflow}}$ below, so they are chosen only if every eligible car would overflow.
+2. **Route**: the car's route with $r_i$ added is built by the LOOK rule (serve all stops in the current direction, then reverse), with $s_i$ visited before $d_i$.
 3. **Marginal Cost Evaluation**: Let $P_e^{\text{active}}$ be the set of all currently onboard and waiting passengers already committed to elevator $e$. Compute:
-   $$\text{Cost}(e, r_i) = \underbrace{\bigl(\hat{t}_i^{\text{dropoff}}(e) - t_i^{\text{assign}}\bigr)}_{\text{New passenger total journey time}} \;+\; \underbrace{\sum_{p \in P_e^{\text{active}}} \Bigl(\hat{t}_p^{\text{dropoff, after}}(e) - \hat{t}_p^{\text{dropoff, before}}(e)\Bigr)}_{\text{Marginal delay imposed on existing passengers}} \;+\; \underbrace{\Phi_{\text{overflow}}(e, r_i)}_{\text{Capacity overflow penalty}} \;+\; \underbrace{\phi_{\text{synergy+meta}}(e, r_i)}_{\text{Destination grouping, zone exclusivity & lobby idle bias}}$$
-   where $\hat{t}$ uses the exact trapezoidal/triangular `KinematicsEngine` plus $t_e^{\text{open}} + t_e^{\text{close}} + \mu_e$ per passenger, $\Phi_{\text{overflow}}$ heavily penalizes projected capacity/weight saturation, and $\phi_{\text{synergy+meta}}$ applies shared/adjacent destination grouping bonuses, zone-exclusivity preservation for generalist cars, and `BuildingMetadata` (`building_type`, `lobby_floor`) idle-lobby bias.
-4. **Natural Destination Grouping**: If elevator $e$ already plans to stop at $s_i$ and/or $d_i$, inserting $r_i$ adds **zero extra deceleration/acceleration and zero extra door open/close cycles** (only $\mu_e$ boarding/alighting time), giving $e$ an immediate $\approx 8\text{–}15\text{ s}$ marginal cost advantage over cars making a fresh stop—automatically grouping passengers sharing origins and destinations!
+   $$\text{Cost}(e, r_i) = \underbrace{\bigl(\hat{t}_i^{\text{dropoff}}(e) - t_i^{\text{assign}}\bigr)}_{\text{New passenger total journey time}} \;+\; \underbrace{\sum_{p \in P_e^{\text{active}}} \max\Bigl(0,\; \hat{t}_p^{\text{dropoff, after}}(e) - \hat{t}_p^{\text{dropoff, before}}(e)\Bigr)}_{\text{Marginal delay imposed on existing passengers}} \;+\; \underbrace{\Phi_{\text{overflow}}(e, r_i)}_{\text{Capacity overflow penalty}} \;+\; \underbrace{\phi_{\text{heuristic}}(e, r_i)}_{\text{Small hand-tuned adjustments}}$$
+   where $\hat{t}$ comes from simulating the car's LOOK route with `KinematicsEngine`, $t_e^{\text{open}} + t_e^{\text{close}}$ per stop and $\mu_e$ per boarding or alighting passenger. $\Phi_{\text{overflow}}$ adds 10,000 s for every projected boarding that would not fit, which effectively excludes cars that would arrive full. $\phi_{\text{heuristic}}$ is a sum of small constants: $-1.5$ s if the car already has a passenger going to $d_i$ ($-0.75$ s for an adjacent floor), $+0.25$ s per floor only this car serves (to keep specialised cars free), and $+0.5$ s for taking an idle car away from the lobby (×0.25 outside office buildings).
+4. **Destination Grouping**: If elevator $e$ already plans to stop at $s_i$ and/or $d_i$, inserting $r_i$ adds no extra acceleration, deceleration or door cycle, only $\mu_e$ of boarding/alighting time. The simulated marginal cost is therefore lower for such a car, which is what groups passengers with shared origins and destinations. The ablation in [RESULTS.md](RESULTS.md) shows that this term does the work: removing $\phi_{\text{heuristic}}$ changes the average total time by less than 1 s at moderate load.
 5. **Closed-Loop Sensor Sync**: Whenever the simulator or real elevator hardware publishes an `ElevatorState` message (`floor`, `queue`, `persons`, `load_kg`), the allocator reconciles its internal shadow model to absorb stochastic boarding variance or real-world delays.
 
-### 5.3 Real-Time & ESP32 Computational Complexity
+### 5.3 Computational Cost
 
-For $m$ eligible elevators and average stop queue length $L$:
-- For each eligible elevator, `SmartDestinationDispatchAlgorithm` executes exactly **2 directional LOOK rollouts** (baseline rollout without $r_i$, and candidate rollout with $r_i$ inserted), each taking $O(L \cdot |P_e^{\text{active}}|)$.
-- Total per-request complexity is $O(m \cdot L \cdot P_{\max})$. For typical buildings ($m \le 12$, $L \le 25$), each allocation executes in **< 0.5 ms in Python** and **< 2 ms in C++ on an ESP32 (240 MHz)**, comfortably meeting hard real-time online constraints.
+For $m$ eligible elevators, each with $P$ active passengers and a route of $L$ stops:
+- For every eligible elevator the algorithm runs **2 LOOK rollouts** (the route without $r_i$ and with $r_i$ inserted), each $O(L \cdot P)$.
+- Total per request: $O(m \cdot L \cdot P)$.
+- Measured in Python on the 3 preset buildings (80 requests at peak load, 5 seeds, 1,396 allocations): median 0.19–0.24 ms per request, P95 0.34–0.53 ms, maximum 2.4 ms. Measured directly on a physical **ESP32-C6** (160 MHz RISC-V, 4-car Destination Dispatch Tower, 45 requests, timed via `micros()`): min 0.25 ms, median 0.82 ms, mean 0.76 ms, P95 0.99 ms, max 1.03 ms (see [RESULTS.md](RESULTS.md), section 5.1). Both are far below typical inter-request intervals (seconds), confirming real-time online feasibility.
+
+---
+
+## 6. Modeling Assumptions and Limitations
+
+The simulator and the algorithm make the following simplifications. They apply equally to all algorithms, so the comparison stays fair, but absolute times would differ in a real building.
+
+**Simulator**
+1. **Fixed passenger weight.** Every passenger weighs 75 kg (`DEFAULT_PASSENGER_WEIGHT_KG`). The contract has `load_kg` but no per-passenger weight, so the weight limit and the person limit are checked with this assumed value.
+2. **Event times follow the contract.** All `PICKUP` and `DROPOFF` rows of one stop carry the time the doors finished opening, even though passengers actually move one after another. The individual boarding and alighting times are added up to give the dwell time before the doors close.
+3. **Arriving while the doors are open.** A passenger who calls the car while its doors are open at their floor boards at once, and `PICKUP` = call time (waiting time 0).
+4. **No door reopening.** If the doors are already closing, the car does not reopen. The car leaves and the passenger waits for it to come back.
+5. **Diversion while moving.** A moving car takes a new, closer stop only if it can still brake in time ($d_{\text{brake}} = v^2 / 2a$). Otherwise the stop is served later.
+6. **Full car.** A passenger who cannot board sends a new request immediately (Section 9). It may be assigned to the same car again. An empty car that still cannot admit a single passenger (impossible weight limit) aborts after `MAX_OVERFLOW_RETRIES = 20`; for genuine heavy bursts on small non-empty cars, the safety guard scales dynamically (`max(MAX_OVERFLOW_RETRIES, N * RETRY_SAFETY_MULTIPLIER)`) so legitimate congestion never terminates prematurely.
+7. **Idle cars stay put.** A car with no work stays at its last floor; there is no repositioning (e.g. to the lobby).
+8. **Not modeled:** passengers giving up, cancelled calls, door obstruction, out-of-service cars, energy consumption.
+9. **Boarding-time randomness.** Boarding times come from one random stream drawn in event order, so different algorithms can see different boarding times for the same passenger (see [RESULTS.md](RESULTS.md), section 6).
+
+**Allocator (Smart DD shadow model)**
+1. Before each `allocate()` call, the simulator emits fresh Section-8 integer `last_passed_floor` `ElevatorState` snapshots for moving cars. The shadow model tracks `departed_floor` so a moving or door-closing car does not falsely assume it can re-serve a floor it just passed, while starting rollouts from `max(request.time_s, last_update_time_s)` at rest (ignoring instantaneous speed and partial door progress).
+2. Boarding and alighting use `boarding_time_s.mean`. Because the simulator clamps the normal distribution at `min`, the true average is slightly higher, so the rollout is slightly optimistic.
+3. `ElevatorState` contains no passenger identities, so the shadow model infers who has boarded or left from the stop queue and the reported person count. In unusual sequences (e.g. a full car followed by a retry) this inference can be wrong until the next report corrects it.
+4. The heuristic adjustments (grouping bonus, zone weight, lobby bias) are hand-tuned constants. The ablation in [RESULTS.md](RESULTS.md) shows that removing them changes the average by less than 1 s at moderate load.

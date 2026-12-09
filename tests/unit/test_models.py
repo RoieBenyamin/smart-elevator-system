@@ -284,7 +284,6 @@ def test_runtime_event_models_and_strict_int_floor() -> None:
         avg_total_time_s=EXPECTED_TOTAL_S,
         p95_total_time_s=EXPECTED_TOTAL_S,
         max_total_time_s=EXPECTED_TOTAL_S,
-        avg_end_to_end_passenger_time_s=EXPECTED_TOTAL_S,
         simulation_end_time_s=DROPOFF_TIME_S,
         elevator_metrics=(elev_metrics,),
     )

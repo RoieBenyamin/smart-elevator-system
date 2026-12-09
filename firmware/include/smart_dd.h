@@ -54,6 +54,7 @@ class SmartDestinationDispatchAllocator {
       int cur_direction,
       const int* required_stops,
       int required_count,
+      bool strict_ahead,
       int& out_next_stop,
       int& out_next_dir);
 

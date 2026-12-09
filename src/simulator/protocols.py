@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Protocol, runtime_checkable
 
-from src.constants import ALGO_SIMPLE_ROUND_ROBIN, SINGLE_PERSON_STEP, ZERO_INT
+from src.constants import ALGO_SIMPLE_ROUND_ROBIN, UNIT_STEP, ZERO_INT
 from src.models import ElevatorState, Request, Response, SimulationConfig
 
 
@@ -60,6 +60,17 @@ class ElevatorAllocatorProtocol(Protocol):
 
         Input:
             state (ElevatorState): Latest dynamic elevator telemetry.
+        Output:
+            None.
+        """
+        ...
+
+    def close(self) -> None:
+        """
+        Release any external resources held by the allocator (no-op for local strategies).
+
+        Input:
+            None.
         Output:
             None.
         """
@@ -132,7 +143,7 @@ class SimpleRoundRobinAllocator:
                 f"No eligible elevator serves trip ({request.src} -> {request.dst})."
             )
         chosen = eligible[self._cursor % len(eligible)]
-        self._cursor += SINGLE_PERSON_STEP
+        self._cursor += UNIT_STEP
         return Response(request_id=request.request_id, elevator_id=chosen.id)
 
     def update_state(self, state: ElevatorState) -> None:
@@ -145,3 +156,14 @@ class SimpleRoundRobinAllocator:
             None.
         """
         _ = state
+
+    def close(self) -> None:
+        """
+        Release resources (no-op for stateless round-robin).
+
+        Input:
+            None.
+        Output:
+            None.
+        """
+        return None

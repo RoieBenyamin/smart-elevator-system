@@ -80,6 +80,14 @@ bool SmartDestinationDispatchAllocator::updateState(const ElevatorStateMsg& stat
     }
 
     int prev_floor = s.current_floor;
+    float prev_time = s.last_update_time_s;
+    int prev_persons = s.onboard_persons;
+    int prev_queue[MAX_QUEUE_STOPS];
+    int prev_queue_count = s.stop_queue_count;
+    for (int q = 0; q < prev_queue_count; ++q) {
+      prev_queue[q] = s.stop_queue[q];
+    }
+
     s.current_floor = state.floor;
     s.last_update_time_s = state.time_s;
     s.stop_queue_count =
@@ -105,35 +113,75 @@ bool SmartDestinationDispatchAllocator::updateState(const ElevatorStateMsg& stat
       s.direction = DIRECTION_IDLE;
     }
 
-    bool just_arrived = (prev_floor != state.floor);
+    if (s.stop_queue_count == 0 || s.stop_queue[0] == s.current_floor) {
+      s.departed_floor = false;
+    } else if (prev_floor != state.floor) {
+      const bool arrived_at_head =
+          (prev_queue_count > 0) && (prev_queue[0] == state.floor);
+      s.departed_floor = !arrived_at_head;
+    } else {
+      bool queues_equal = (s.stop_queue_count == prev_queue_count);
+      for (int q = 0; queues_equal && q < s.stop_queue_count; ++q) {
+        if (s.stop_queue[q] != prev_queue[q]) {
+          queues_equal = false;
+        }
+      }
+      const bool deferred_here = s.queueContains(state.floor);
+      const bool same_state_heartbeat =
+          (state.time_s > prev_time + FLOAT_TOLERANCE) && queues_equal &&
+          (s.onboard_persons == prev_persons);
+      s.departed_floor = deferred_here || same_state_heartbeat;
+    }
+
+    // Two-pass passenger reconciliation matching Python ShadowElevator._reconcile_passengers
+    const bool just_arrived = (prev_floor != state.floor);
+    const float grace_window_s =
+        s.spec.door_open_s + s.spec.door_close_s + FLOAT_TOLERANCE;
+    ShadowPassenger reconciled[MAX_ACTIVE_PASSENGERS];
     int write_idx = 0;
+    int boarded_count = 0;
+
+    // Pass 1: Keep surviving boarded passengers first
+    for (int p = 0; p < s.active_passenger_count; ++p) {
+      const ShadowPassenger& pax = s.active_passengers[p];
+      if (!pax.boarded) continue;
+      if (pax.dst == state.floor && !s.queueContains(pax.dst)) continue;
+      if (!s.queueContains(pax.dst) && s.onboard_persons == 0) continue;
+      if (write_idx < MAX_ACTIVE_PASSENGERS) {
+        reconciled[write_idx++] = pax;
+        boarded_count++;
+      }
+    }
+
+    // Pass 2: Reconcile waiting passengers without premature boarding or DOOR_CLOSING loss
     for (int p = 0; p < s.active_passenger_count; ++p) {
       ShadowPassenger pax = s.active_passengers[p];
-      if (pax.boarded) {
-        if (pax.dst == state.floor && !s.queueContains(pax.dst)) {
-          continue;
+      if (pax.boarded) continue;
+      if (pax.src == state.floor && !s.queueContains(pax.src)) {
+        const bool can_confirm =
+            (!state.has_persons) || (boarded_count < s.onboard_persons);
+        if (s.queueContains(pax.dst) && can_confirm) {
+          pax.boarded = true;
+          boarded_count++;
+          if (write_idx < MAX_ACTIVE_PASSENGERS) reconciled[write_idx++] = pax;
+        } else if (just_arrived ||
+                   state.time_s <= pax.assign_time_s + grace_window_s) {
+          if (write_idx < MAX_ACTIVE_PASSENGERS) reconciled[write_idx++] = pax;
         }
-        if (!s.queueContains(pax.dst) && s.onboard_persons == 0) {
-          continue;
-        }
-        s.active_passengers[write_idx++] = pax;
-      } else {
-        if (pax.src == state.floor && !s.queueContains(pax.src)) {
-          if (s.queueContains(pax.dst)) {
-            pax.boarded = true;
-            s.active_passengers[write_idx++] = pax;
-          } else if (just_arrived ||
-                     state.time_s <=
-                         pax.assign_time_s + s.spec.door_open_s + FLOAT_TOLERANCE) {
-            s.active_passengers[write_idx++] = pax;
-          }
-          continue;
-        }
-        if (s.stop_queue_count == 0 && s.onboard_persons == 0) {
-          continue;
-        }
-        s.active_passengers[write_idx++] = pax;
+        continue;
       }
+      if (s.stop_queue_count == 0 && s.onboard_persons == 0) {
+        if (state.time_s <= pax.assign_time_s + grace_window_s &&
+            write_idx < MAX_ACTIVE_PASSENGERS) {
+          reconciled[write_idx++] = pax;
+        }
+        continue;
+      }
+      if (write_idx < MAX_ACTIVE_PASSENGERS) reconciled[write_idx++] = pax;
+    }
+
+    for (int k = 0; k < write_idx; ++k) {
+      s.active_passengers[k] = reconciled[k];
     }
     s.active_passenger_count = write_idx;
     return true;
@@ -146,6 +194,7 @@ void SmartDestinationDispatchAllocator::chooseNextLookStop(
     int cur_direction,
     const int* required_stops,
     int required_count,
+    bool strict_ahead,
     int& out_next_stop,
     int& out_next_dir) {
   int dir = cur_direction;
@@ -170,7 +219,8 @@ void SmartDestinationDispatchAllocator::chooseNextLookStop(
     for (int i = 0; i < required_count; ++i) {
       int fl = required_stops[i];
       if (fl > max_any) max_any = fl;
-      if (fl >= cur_floor && (!found_ahead || fl < min_ahead)) {
+      const bool is_ahead = strict_ahead ? (fl > cur_floor) : (fl >= cur_floor);
+      if (is_ahead && (!found_ahead || fl < min_ahead)) {
         found_ahead = true;
         min_ahead = fl;
       }
@@ -191,7 +241,8 @@ void SmartDestinationDispatchAllocator::chooseNextLookStop(
   for (int i = 0; i < required_count; ++i) {
     int fl = required_stops[i];
     if (fl < min_any) min_any = fl;
-    if (fl <= cur_floor && (!found_ahead || fl > max_ahead)) {
+    const bool is_ahead = strict_ahead ? (fl < cur_floor) : (fl <= cur_floor);
+    if (is_ahead && (!found_ahead || fl > max_ahead)) {
       found_ahead = true;
       max_ahead = fl;
     }
@@ -202,6 +253,19 @@ void SmartDestinationDispatchAllocator::chooseNextLookStop(
   } else {
     out_next_stop = min_any;
     out_next_dir = DIRECTION_UP;
+  }
+}
+
+static bool containsInt(const int* arr, int count, int target) {
+  for (int i = 0; i < count; ++i) {
+    if (arr[i] == target) return true;
+  }
+  return false;
+}
+
+static void addUniqueStop(int* arr, int& count, int floor_val) {
+  if (!containsInt(arr, count, floor_val) && count < MAX_QUEUE_STOPS) {
+    arr[count++] = floor_val;
   }
 }
 
@@ -221,10 +285,8 @@ void SmartDestinationDispatchAllocator::simulateRollout(
   const ElevatorSpec& cfg = shadow.spec;
   int cur_floor = shadow.current_floor;
   float cur_time =
-      (shadow.stop_queue_count > 0)
-          ? shadow.last_update_time_s
-          : (request_time_s > shadow.last_update_time_s ? request_time_s
-                                                        : shadow.last_update_time_s);
+      (request_time_s > shadow.last_update_time_s) ? request_time_s
+                                                   : shadow.last_update_time_s;
   int direction = shadow.direction;
 
   bool is_boarded[MAX_ACTIVE_PASSENGERS + 1];
@@ -248,6 +310,16 @@ void SmartDestinationDispatchAllocator::simulateRollout(
                            ? (shadow.onboard_load_kg - onboard_tracked_weight)
                            : 0.0f;
 
+  int untracked_stops[MAX_QUEUE_STOPS];
+  int untracked_stop_count = 0;
+  if (extra_persons > 0) {
+    for (int q = 0; q < shadow.stop_queue_count; ++q) {
+      addUniqueStop(untracked_stops, untracked_stop_count, shadow.stop_queue[q]);
+    }
+  }
+
+  const bool must_advance_first = shadow.departed_floor;
+
   int iterations = 0;
   while (iterations < MAX_ROLLOUT_ITERATIONS) {
     iterations++;
@@ -256,10 +328,12 @@ void SmartDestinationDispatchAllocator::simulateRollout(
     int req_count = 0;
     int onboard_now = 0;
     float onboard_weight_now = 0.0f;
+    bool has_active_pax = false;
     bool has_alighting_here = false;
 
     for (int i = 0; i < passenger_count; ++i) {
       if (is_done[i]) continue;
+      has_active_pax = true;
       int target_fl = is_boarded[i] ? passengers[i].dst : passengers[i].src;
       if (is_boarded[i]) {
         onboard_now++;
@@ -268,20 +342,18 @@ void SmartDestinationDispatchAllocator::simulateRollout(
           has_alighting_here = true;
         }
       }
-      bool exists = false;
-      for (int k = 0; k < req_count; ++k) {
-        if (req_stops[k] == target_fl) {
-          exists = true;
-          break;
-        }
-      }
-      if (!exists && req_count < MAX_QUEUE_STOPS) {
-        req_stops[req_count++] = target_fl;
-      }
+      addUniqueStop(req_stops, req_count, target_fl);
     }
 
-    if (req_count == 0) {
+    if (!has_active_pax) {
       break;
+    }
+
+    if (extra_persons > 0) {
+      for (int u = 0; u < untracked_stop_count; ++u) {
+        if (untracked_stops[u] == cur_floor) has_alighting_here = true;
+        addUniqueStop(req_stops, req_count, untracked_stops[u]);
+      }
     }
 
     bool cabin_full =
@@ -301,8 +373,9 @@ void SmartDestinationDispatchAllocator::simulateRollout(
 
     int next_stop = cur_floor;
     int next_dir = direction;
+    const bool strict_ahead = (iterations == 1 && must_advance_first);
     chooseNextLookStop(
-        cur_floor, direction, req_stops, req_count, next_stop, next_dir);
+        cur_floor, direction, req_stops, req_count, strict_ahead, next_stop, next_dir);
     direction = next_dir;
 
     if (next_stop != cur_floor) {
@@ -313,10 +386,11 @@ void SmartDestinationDispatchAllocator::simulateRollout(
       cur_floor = next_stop;
     }
 
-    // Advance clock if arriving before the earliest waiting passenger at cur_floor
     bool any_alight = false;
     bool any_wait = false;
     float earliest_call = INFINITE_COST;
+    const bool is_untracked_stop =
+        containsInt(untracked_stops, untracked_stop_count, cur_floor);
     for (int i = 0; i < passenger_count; ++i) {
       if (is_done[i]) continue;
       if (is_boarded[i] && passengers[i].dst == cur_floor) {
@@ -328,7 +402,7 @@ void SmartDestinationDispatchAllocator::simulateRollout(
         }
       }
     }
-    if (!any_alight && any_wait && cur_time < earliest_call) {
+    if (!any_alight && any_wait && !is_untracked_stop && cur_time < earliest_call) {
       cur_time = earliest_call;
     }
 
@@ -339,7 +413,7 @@ void SmartDestinationDispatchAllocator::simulateRollout(
     const float t_open = cur_time + cfg.door_open_s;
     int dwell_actions = 0;
 
-    // 1. Alight passengers at cur_floor
+    // 1. Alight tracked passengers at cur_floor
     for (int i = 0; i < passenger_count; ++i) {
       if (!is_done[i] && is_boarded[i] && passengers[i].dst == cur_floor) {
         is_done[i] = true;
@@ -351,9 +425,20 @@ void SmartDestinationDispatchAllocator::simulateRollout(
       }
     }
 
-    if (onboard_now == 0 && extra_persons > 0) {
-      extra_persons = 0;
-      extra_weight = 0.0f;
+    // Release untracked sensor riders only when visiting their queued stops
+    if (is_untracked_stop) {
+      int write_u = 0;
+      for (int u = 0; u < untracked_stop_count; ++u) {
+        if (untracked_stops[u] != cur_floor) {
+          untracked_stops[write_u++] = untracked_stops[u];
+        }
+      }
+      untracked_stop_count = write_u;
+      if (untracked_stop_count == 0 && extra_persons > 0) {
+        dwell_actions += extra_persons;
+        extra_persons = 0;
+        extra_weight = 0.0f;
+      }
     }
 
     // 2. Board waiting passengers at cur_floor within person & weight limits
@@ -378,7 +463,8 @@ void SmartDestinationDispatchAllocator::simulateRollout(
         t_open + (static_cast<float>(dwell_actions) * cfg.boarding.mean_s) +
         cfg.door_close_s;
 
-    if (dwell_actions == 0 && onboard_now == 0 && out.overflow_count > 0) {
+    if (dwell_actions == 0 && onboard_now == 0 && untracked_stop_count == 0 &&
+        out.overflow_count > 0) {
       break;
     }
   }
@@ -417,8 +503,8 @@ float SmartDestinationDispatchAllocator::computeSynergyAndMetadataAdjustment(
       shadow.active_passenger_count == 0 &&
       shadow.current_floor == metadata_.lobby_floor && eligible_count >= 2) {
     adjustment += metadata_.is_office
-                      ? IDLE_LOBBY_BIAS_WEIGHT
-                      : (IDLE_LOBBY_BIAS_WEIGHT * ZONE_EXCLUSIVITY_WEIGHT_S);
+                      ? IDLE_LOBBY_BIAS_S
+                      : (IDLE_LOBBY_BIAS_S * NON_OFFICE_LOBBY_BIAS_FACTOR);
   }
 
   return adjustment;
@@ -524,7 +610,7 @@ ResponseMsg SmartDestinationDispatchAllocator::allocate(const RequestMsg& reques
     float total_cost = new_journey + (MARGINAL_DELAY_WEIGHT * existing_delay) +
                        overflow_penalty + adjustment;
 
-    if (total_cost < best_cost) {
+    if (total_cost < best_cost - FLOAT_TOLERANCE) {
       best_cost = total_cost;
       best_idx = idx;
       best_rollout_buf_ = candidate_buf_;
@@ -536,11 +622,11 @@ ResponseMsg SmartDestinationDispatchAllocator::allocate(const RequestMsg& reques
     chosen.active_passengers[chosen.active_passenger_count++] = new_pax;
   }
 
-  chosen.stop_queue_count = best_rollout_buf_.visited_count;
-  for (int k = 0; k < best_rollout_buf_.visited_count; ++k) {
-    chosen.stop_queue[k] = best_rollout_buf_.visited_stops[k];
-  }
-  if (chosen.stop_queue_count > 0) {
+  if (best_rollout_buf_.visited_count > 0) {
+    chosen.stop_queue_count = best_rollout_buf_.visited_count;
+    for (int k = 0; k < best_rollout_buf_.visited_count; ++k) {
+      chosen.stop_queue[k] = best_rollout_buf_.visited_stops[k];
+    }
     if (chosen.stop_queue[0] > chosen.current_floor) {
       chosen.direction = DIRECTION_UP;
     } else if (chosen.stop_queue[0] < chosen.current_floor) {

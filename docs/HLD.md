@@ -2,12 +2,12 @@
 
 ## 1. Architectural Goals
 
-The Smart Elevator Allocation System is designed around four core architectural principles:
+The design follows four principles:
 
 1. **Contract-First Interoperability**: Every component communicates exclusively using the data structures defined in [contracts/CONTRACT.md](../contracts/CONTRACT.md) (`SimulationConfig`, `Request`, `Response`, `ElevatorState`, `requests.csv`, `output.csv`). Any class-compatible algorithm or simulator can be swapped in without code changes.
 2. **Pluggable Allocation Strategy (PC & Hardware Parity)**: Allocation logic sits behind a single abstract interface (`AllocationAlgorithm`). Both in-process Python algorithms (`FCFS`, `SCAN`, `SmartDestinationDispatch`) and the remote microcontroller adapter (`ESP32RemoteAlgorithm`) implement this exact interface.
-3. **Deterministic Reproducibility**: Seeded RNG isolation separates traffic generation from simulation boarding/alighting draws, guaranteeing bit-for-bit reproducible comparisons across algorithms on identical `(config.json, requests.csv)` pairs.
-4. **Separation of Physics, Simulation, and Presentation**: The simulation engine emits contract-exact discrete events (`output.csv`) and integer-floor `ElevatorState` snapshots; continuous sub-floor kinematic interpolation for 60 FPS animation lives strictly in the Web GUI layer.
+3. **Deterministic Reproducibility**: the request generator and the simulator each create their own `random.Random(seed)`, so a given `(config.json, requests.csv, algorithm)` always produces the same `output.csv`. Both are seeded with the same `seed`, so the two streams are separate objects but not statistically independent. Boarding times are drawn from the simulator's stream in event order, so two algorithms run on the same requests do not see the same boarding time for the same passenger (see [RESULTS.md](RESULTS.md), section 6).
+4. **Separation of Physics, Simulation, and Presentation**: The simulation engine emits contract-exact discrete events (`output.csv`) and integer-floor `ElevatorState` snapshots; continuous sub-floor interpolation for the browser animation (`requestAnimationFrame`) lives only in the Web GUI layer.
 
 ---
 
@@ -27,6 +27,7 @@ flowchart LR
         ENG["SimulationEngine (Discrete-Event Loop)"]
         KIN["KinematicsEngine (Trapezoidal / Triangular)"]
         MET["MetricsCollector"]
+        BENCH["BenchmarkRunner (Multi-Seed Paired Suite)"]
         OUTCSV["output.csv"]
     end
 
@@ -47,7 +48,7 @@ flowchart LR
     subgraph Presentation["CLI & Animated Web GUI"]
         CLI["main.py CLI (generate, simulate, benchmark, web, esp32-mock)"]
         API["FastAPI Backend (src/web/app.py)"]
-        UI["60 FPS Canvas/SVG Web App + Algorithm Race"]
+        UI["Canvas/SVG Web App + Algorithm Race"]
     end
 
     CFG --> VAL
@@ -70,7 +71,10 @@ flowchart LR
     MET --> OUTCSV
     CLI --> GEN
     CLI --> ENG
+    CLI --> BENCH
     CLI --> API
+    CLI --> MOCK
+    BENCH --> ENG
     API <--> ENG
     API <--> UI
 ```
@@ -87,7 +91,7 @@ flowchart LR
 | **Discrete-Event Simulator** | `src/simulator/` | Advances simulation clock via an event priority queue (`REQUEST_ARRIVAL`, `ELEVATOR_ARRIVAL`, `DOOR_OPENED`, `DWELL_COMPLETE`, `DOOR_CLOSED`), enforces capacity/weight with Section-9 retries, emits `ElevatorState` updates, records `output.csv`, and computes KPIs. |
 | **Allocation Algorithms** | `src/algorithms/` | Implements `AllocationAlgorithm` ABC with `FCFSAlgorithm`, `SCANAlgorithm`, and `SmartDestinationDispatchAlgorithm` (Minimum Marginal Cost Insertion + `BuildingMetadata` idle awareness). |
 | **ESP32 Bridge & Firmware** | `src/esp32/`, `firmware/` | Bridges the PC simulator to an ESP32 over WiFi HTTP/JSON using exact `CONTRACT.md` payloads; includes a lightweight C++ `SmartDestinationDispatchAllocator` on ESP32 and a local Python loopback mock server for hardware-free E2E testing. |
-| **Web Visualization GUI** | `src/web/` | FastAPI server + modern dark-themed HTML5 Canvas/SVG SPA providing 60 FPS kinematic animation, sliding doors, passenger badges, playback controls, live KPIs, file upload/generation, ESP32 IP mode, `output.csv` download, and synchronized **Algorithm Race** mode. |
+| **Web Visualization GUI** | `src/web/` | FastAPI server + modern dark-themed HTML5 Canvas/SVG SPA providing animated car movement, sliding doors, passenger badges, playback controls, live KPIs, file upload/generation, ESP32 IP mode, `output.csv` download, and synchronized **Algorithm Race** mode. |
 | **CLI & Benchmarks** | `main.py`, `docs/RESULTS.md` | Unified command-line entry point for generating traffic, simulating single runs, launching the Web GUI, running the ESP32 mock server, and executing multi-seed benchmark suites. |
 
 ---
@@ -107,6 +111,7 @@ sequenceDiagram
     Note over Sim,Alg: All elevators start stationary at initial_floor (t=0)
 
     loop For each chronological Request r at t = r.time_s
+        Sim->>Alg: update_state(moving cars with int last_passed_floor)
         Sim->>Alg: allocate(Request)
         Alg->>Alg: Filter eligible cars (src, dst in floors) & evaluate cost
         Alg-->>Sim: Response(request_id, elevator_id)
@@ -114,17 +119,18 @@ sequenceDiagram
         Sim->>Log: record_assign(r, elevator_id)
         Sim->>Car: add_waiting_passenger(r)
         Car-->>Sim: Schedule movement / arrival events
+        Sim->>Alg: update_state(assigned car ElevatorState)
     end
 
     Note over Car,Sim: Elevator reaches scheduled stop floor f
     Car-->>Sim: DOOR_OPENED at t_open = t_arr + door_open_s
-    Sim->>Car: _handle_door_opened (alight then board at f)
+    Sim->>Sim: _handle_door_opened (alight then board on Car at f)
     Sim->>Log: record_dropoff / record_pickup (t=t_open, floor=f)
+    Sim->>Alg: update_state(ElevatorState with int floor, queue, persons, load_kg)
     alt Waiting passenger cannot fit (capacity/weight full)
-        Sim->>Sim: Emit retry Request (base_id_retryK) at t_open
+        Sim->>Sim: Emit retry Request (base_id_retryK) queued at t_open
         Sim->>Alg: allocate(RetryRequest)
     end
-    Sim->>Alg: update_state(ElevatorState with int floor, queue, persons, load_kg)
 ```
 
 ### 4.2 PC Simulator to ESP32 WiFi Protocol Topology
@@ -163,10 +169,10 @@ flowchart LR
 ## 5. Cross-Cutting Engineering Policies
 
 - **Strict Payload Validation**: Every JSON boundary (file load, Web API upload, ESP32 request/response) passes `ContractValidator` to enforce `additionalProperties: false` and all 8 Section-13 rules.
-- **Zero Magic Numbers**: All physical constants, capacity defaults (`DEFAULT_PASSENGER_WEIGHT_KG = 75.0`), retry guards (`MAX_OVERFLOW_RETRIES = 20`), timeouts, and CSV headers are centralized in [src/constants.py](../src/constants.py).
+- **Named constants**: physical constants, capacity defaults (`DEFAULT_PASSENGER_WEIGHT_KG = 75.0`), retry guards (`MAX_OVERFLOW_RETRIES = 20` strict cap for empty cars, dynamically scaled by `RETRY_SAFETY_MULTIPLIER` for legitimate heavy bursts on non-empty cars), timeouts, and CSV headers are centralized in [src/constants.py](../src/constants.py).
 - **Error Handling & Resilience**:
   - Invalid contract files fail fast with descriptive `ContractValidationError` / `SemanticRuleError` messages citing the violated rule.
-  - `ESP32RemoteAlgorithm` enforces HTTP timeouts (`ESP32_HTTP_TIMEOUT_S`), bounded retries (`ESP32_MAX_HTTP_RETRIES`), strict Rule #8 validation on returned `Response` payloads, and surfaces clear connectivity diagnostics to CLI and Web GUI users.
-  - See [firmware/README.md](../firmware/README.md) for flashing instructions, Serial Monitor IP setup, PC loopback mode (`python main.py esp32-mock`), and optional BLE GATT transport extension.
+  - `ESP32RemoteAlgorithm` enforces HTTP timeouts (`ESP32_HTTP_TIMEOUT_S`), bounded retries (`ESP32_MAX_HTTP_RETRIES`) on idempotent endpoints (`GET /health`, `POST /init`, `POST /state`) while disabling retries (`retryable=False`) on non-idempotent `POST /allocate` to prevent duplicate assignments, enforces strict Rule #8 validation on returned `Response` payloads, and raises `ESP32TransportError` (mapped to HTTP `502` in the Web GUI).
+  - See [firmware/README.md](../firmware/README.md) for `secrets.h` WiFi configuration, dual-board PlatformIO/Arduino flashing instructions, Serial Monitor IP setup, PC loopback mode (`python main.py esp32-mock`), and optional BLE GATT transport extension.
 - **Traceability to Assignment Deliverables**:
   - Simulator + Optimization + Hardware + GUI are loosely coupled yet integrated under one CLI (`main.py`) and tested uniformly through `pytest` (documented in [docs/TESTING.md](TESTING.md)).

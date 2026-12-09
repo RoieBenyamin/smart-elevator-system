@@ -40,6 +40,8 @@ class DashboardApp {
     this.renderedLogCount = 0;
     this.userScrolledUp = false;
     this._meterElements = new Map();
+    this._activeSimAbort = null;
+    this._lastSingleKpiKey = "";
 
     this.singleRenderer = new BuildingRenderer(document.getElementById("single-canvas"));
     this.raceRenderers = {
@@ -176,11 +178,31 @@ class DashboardApp {
     window.addEventListener("resize", () => this.renderFrame(this.playback.currentTimeS));
   }
 
+  async _parseJsonSafe(resp) {
+    try {
+      return await resp.json();
+    } catch (_err) {
+      return { detail: `HTTP ${resp.status} ${resp.statusText || "Request failed"}` };
+    }
+  }
+
+  _beginRunAbortScope() {
+    if (this._activeSimAbort) {
+      this._activeSimAbort.abort();
+    }
+    this._activeSimAbort = new AbortController();
+    return this._activeSimAbort.signal;
+  }
+
   async init() {
     this._setStatus("Loading presets…", true);
     try {
       const resp = await fetch("/api/presets");
-      const data = await resp.json();
+      const data = await this._parseJsonSafe(resp);
+      if (!resp.ok) {
+        this._showError(data.detail || "Failed to load presets");
+        return;
+      }
       this.presets = data.presets || [];
 
       this.elPresetSelect.innerHTML = "";
@@ -222,6 +244,9 @@ class DashboardApp {
       this.playback.pause();
       this.playback.setDuration(targetDur);
       this._syncTransportControls(targetDur);
+      if (this.elBtnDownloadOut) {
+        this.elBtnDownloadOut.disabled = isRace || !this.singleResult;
+      }
       this.renderFrame(this.playback.currentTimeS);
     }
   }
@@ -243,13 +268,56 @@ class DashboardApp {
   }
 
   _invalidateSimulationResults() {
+    if (this._activeSimAbort) {
+      this._activeSimAbort.abort();
+      this._activeSimAbort = null;
+    }
     this.singleResult = null;
     this.singleTimeline = null;
     this.raceResult = null;
     this.raceTimelines = {};
     this._lastRaceKpiText = {};
+    this._lastSingleKpiKey = "";
+
+    if (this.playback) {
+      this.playback.pause();
+      this.playback.currentTimeS = 0;
+      this.playback.setDuration(0);
+    }
+    if (this.elScrubber) {
+      this._syncTransportControls(0);
+      this.elTimeCurrent.textContent = "0.00s";
+    }
     if (this.elBtnDownloadOut) {
       this.elBtnDownloadOut.disabled = true;
+    }
+    if (this.elKpiTotal) {
+      this.elKpiTotal.textContent = "—";
+      this.elKpiWait.textContent = "—";
+      this.elKpiRide.textContent = "—";
+      this.elKpiCompleted.textContent = "0 / 0";
+      this.elKpiRetriesSub.textContent = "0 retries";
+    }
+    if (this.elMeters) {
+      this.elMeters.textContent = "";
+      this._meterElements.clear();
+    }
+    if (this.elEventLog) {
+      this._resetEventLog([]);
+    }
+    if (this.elRaceLeaderboard) {
+      this.elRaceLeaderboard.textContent = "";
+    }
+    if (this.elRaceWinnerPill) {
+      this.elRaceWinnerPill.textContent = "Run Race to Compare";
+    }
+    if (this.singleRenderer) {
+      this.singleRenderer.clear();
+    }
+    for (const alg of RACE_ALGORITHMS) {
+      if (this.raceRenderers && this.raceRenderers[alg]) {
+        this.raceRenderers[alg].clear();
+      }
     }
   }
 
@@ -286,7 +354,7 @@ class DashboardApp {
     form.append("file", file);
     try {
       const resp = await fetch("/api/upload-config", { method: "POST", body: form });
-      const data = await resp.json();
+      const data = await this._parseJsonSafe(resp);
       if (!resp.ok) {
         this.elConfigBadge.textContent = "Invalid";
         this.elConfigBadge.className = "badge err";
@@ -311,7 +379,7 @@ class DashboardApp {
     form.append("config_json", JSON.stringify(this.activeConfig));
     try {
       const resp = await fetch("/api/upload-requests", { method: "POST", body: form });
-      const data = await resp.json();
+      const data = await this._parseJsonSafe(resp);
       if (!resp.ok) {
         this._showError(data.detail || "Invalid requests.csv");
         return;
@@ -348,7 +416,7 @@ class DashboardApp {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const data = await resp.json();
+      const data = await this._parseJsonSafe(resp);
       if (!resp.ok) {
         this._showError(data.detail || "Failed to generate requests");
         return;
@@ -381,6 +449,7 @@ class DashboardApp {
     this.elRaceView.classList.add("hidden");
 
     this.playback.pause();
+    const signal = this._beginRunAbortScope();
     this._setStatus("Simulating…", true);
     try {
       const algorithm = this.elAlgoSelect.value;
@@ -394,8 +463,9 @@ class DashboardApp {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
+        signal,
       });
-      const data = await resp.json();
+      const data = await this._parseJsonSafe(resp);
       if (!resp.ok) {
         this._showError(data.detail || "Simulation failed");
         return;
@@ -403,9 +473,9 @@ class DashboardApp {
 
       this.singleResult = data;
       this.singleTimeline = new SimulationTimeline(data);
+      this._lastSingleKpiKey = "";
       this.elSingleTitle.textContent =
         `${data.building.name} — ${ALGO_LABELS[data.algorithm] || data.algorithm}`;
-      this._populateSingleSummary(data.summary);
       this._initElevatorMeters(data.building.elevators);
       this._resetEventLog(data.output_rows);
       this.elBtnDownloadOut.disabled = false;
@@ -416,7 +486,9 @@ class DashboardApp {
       this.playback.play();
       this._updatePlayButton();
     } catch (err) {
-      this._showError(`Simulation error: ${err.message}`);
+      if (err.name !== "AbortError") {
+        this._showError(`Simulation error: ${err.message}`);
+      }
     } finally {
       this._setStatus("Ready", false);
     }
@@ -438,6 +510,10 @@ class DashboardApp {
     this.elRaceView.classList.remove("hidden");
 
     this.playback.pause();
+    const signal = this._beginRunAbortScope();
+    if (this.elBtnDownloadOut) {
+      this.elBtnDownloadOut.disabled = true;
+    }
     this._setStatus("Racing FCFS vs SCAN vs Smart DD…", true);
     try {
       const resp = await fetch("/api/race", {
@@ -448,8 +524,9 @@ class DashboardApp {
           requests: this.activeRequests,
           algorithms: RACE_ALGORITHMS,
         }),
+        signal,
       });
-      const data = await resp.json();
+      const data = await this._parseJsonSafe(resp);
       if (!resp.ok) {
         this._showError(data.detail || "Race failed");
         return;
@@ -468,7 +545,9 @@ class DashboardApp {
       this.playback.play();
       this._updatePlayButton();
     } catch (err) {
-      this._showError(`Algorithm Race error: ${err.message}`);
+      if (err.name !== "AbortError") {
+        this._showError(`Algorithm Race error: ${err.message}`);
+      }
     } finally {
       this._setStatus("Ready", false);
     }
@@ -493,14 +572,24 @@ class DashboardApp {
     this.elLabelPlayPause.textContent = isPlaying ? "Pause" : "Play";
   }
 
-  _populateSingleSummary(summary) {
-    this.elKpiTotal.textContent = `${summary.avg_total_time_s.toFixed(2)}s`;
-    this.elKpiWait.textContent = `${summary.avg_waiting_time_s.toFixed(2)}s`;
-    this.elKpiRide.textContent = `${summary.avg_ride_time_s.toFixed(2)}s`;
+  _updateSingleLiveKpis(snap, summary) {
+    const key = `${snap.completedCount}|${snap.liveRetriesCount}|${snap.liveAvgTotalS.toFixed(2)}`;
+    if (this._lastSingleKpiKey === key) return;
+    this._lastSingleKpiKey = key;
+
+    if (snap.completedCount === 0) {
+      this.elKpiTotal.textContent = "—";
+      this.elKpiWait.textContent = "—";
+      this.elKpiRide.textContent = "—";
+    } else {
+      this.elKpiTotal.textContent = `${snap.liveAvgTotalS.toFixed(2)}s`;
+      this.elKpiWait.textContent = `${snap.liveAvgWaitS.toFixed(2)}s`;
+      this.elKpiRide.textContent = `${snap.liveAvgRideS.toFixed(2)}s`;
+    }
     this.elKpiCompleted.textContent =
-      `${summary.completed_requests} / ${summary.total_requests}`;
-    const retryWord = summary.overflow_requeues === 1 ? "retry" : "retries";
-    this.elKpiRetriesSub.textContent = `${summary.overflow_requeues} ${retryWord}`;
+      `${snap.completedCount} / ${summary.total_requests}`;
+    const retryWord = snap.liveRetriesCount === 1 ? "retry" : "retries";
+    this.elKpiRetriesSub.textContent = `${snap.liveRetriesCount} ${retryWord}`;
   }
 
   /**
@@ -564,9 +653,11 @@ class DashboardApp {
       refs.floorEl.textContent = `F${Math.round(car.floorPos)}`;
       refs.stateEl.textContent = meta.label;
       refs.stateEl.className = `state-pill ${meta.cls}`;
-      refs.paxEl.textContent = `${car.persons}/${car.spec.max_persons} pax`;
+      refs.paxEl.textContent = `${car.persons}/${car.spec.max_persons} pax · ${Math.round(car.loadKg)}kg`;
 
-      const pct = Math.min(100, (car.persons / Math.max(1, car.spec.max_persons)) * 100);
+      const paxRatio = car.persons / Math.max(1, car.spec.max_persons);
+      const weightRatio = car.loadKg / Math.max(1, car.spec.max_weight_kg);
+      const pct = Math.min(100, Math.max(paxRatio, weightRatio) * 100);
       refs.fillEl.style.width = `${pct.toFixed(0)}%`;
       refs.fillEl.className =
         pct >= 90 ? "meter-fill full" : pct > 70 ? "meter-fill warn" : "meter-fill";
@@ -706,6 +797,7 @@ class DashboardApp {
     if (this.mode === "single" && this.singleTimeline) {
       const snap = this.singleTimeline.sampleAt(timeS);
       this.singleRenderer.render(this.singleTimeline.building, snap);
+      this._updateSingleLiveKpis(snap, this.singleTimeline.summary);
       this._updateElevatorMeters(snap.cars);
       this._syncEventLog(timeS);
     } else if (this.mode === "race" && this.raceResult) {
@@ -749,7 +841,7 @@ class DashboardApp {
         body: JSON.stringify({ output_rows: this.singleResult.output_rows }),
       });
       if (!resp.ok) {
-        const data = await resp.json();
+        const data = await this._parseJsonSafe(resp);
         this._showError(data.detail || "CSV export failed");
         return;
       }

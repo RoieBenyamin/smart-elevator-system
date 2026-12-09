@@ -11,6 +11,7 @@ from typing import Optional
 from src.constants import (
     CSV_DELIMITER,
     CSV_ENCODING,
+    CSV_LINE_TERMINATOR,
     CSV_NEWLINE,
     CSV_TIME_DECIMAL_PLACES,
     DEFAULT_REQUEST_COUNT,
@@ -28,6 +29,7 @@ from src.generator.profiles import (
     sample_trip_pair,
 )
 from src.models import Request, SimulationConfig
+from src.models.floor_set import is_strict_int
 from src.validation import ContractValidator
 
 
@@ -59,40 +61,35 @@ class RequestGenerator:
             None: Raises ValueError if no single elevator serves at least 2 floors.
         """
         self._config: SimulationConfig = config
-        self._seed: int = config.seed if seed is None else seed
+        resolved_seed = config.seed if seed is None else seed
+        if not is_strict_int(resolved_seed):
+            raise ValueError(f"RequestGenerator seed must be a strict integer, got {resolved_seed!r}.")
+        self._seed: int = resolved_seed
         self._lobby_floor: int = resolve_lobby_floor(config.building)
-        self._building_type: Optional[str] = (
-            config.building.metadata.building_type
-            if config.building.metadata is not None
-            else None
-        )
+        metadata = config.building.metadata
+        self._building_type: Optional[str] = metadata.building_type if metadata is not None else None
 
-        # Build sorted deduplicated union of co-servable (src, dst) pairs (Rule #6)
-        pair_set: set[tuple[int, int]] = set()
-        for elevator in config.building.elevators:
-            served = elevator.floors.sorted_floors()
-            for src in served:
-                for dst in served:
-                    if src != dst:
-                        pair_set.add((src, dst))
-
+        pair_set = {
+            (src, dst)
+            for elevator in config.building.elevators
+            for src in elevator.floors.sorted_floors()
+            for dst in elevator.floors.sorted_floors()
+            if src != dst
+        }
         if not pair_set:
             raise ValueError(
                 "Building has no valid co-servable (src, dst) floor pairs "
                 "(at least one elevator must serve 2 or more distinct floors)."
             )
 
+        lobby = self._lobby_floor
         self._all_pairs: tuple[tuple[int, int], ...] = tuple(sorted(pair_set))
-        self._from_lobby_pairs: tuple[tuple[int, int], ...] = tuple(
-            (src, dst) for src, dst in self._all_pairs if src == self._lobby_floor
-        )
-        self._to_lobby_pairs: tuple[tuple[int, int], ...] = tuple(
-            (src, dst) for src, dst in self._all_pairs if dst == self._lobby_floor
-        )
-        self._interfloor_pairs: tuple[tuple[int, int], ...] = tuple(
-            (src, dst)
-            for src, dst in self._all_pairs
-            if src != self._lobby_floor and dst != self._lobby_floor
+        self._from_lobby_pairs = tuple((s, d) for s, d in self._all_pairs if s == lobby)
+        self._up_from_lobby_pairs = tuple((s, d) for s, d in self._from_lobby_pairs if d > lobby)
+        self._to_lobby_pairs = tuple((s, d) for s, d in self._all_pairs if d == lobby)
+        self._down_to_lobby_pairs = tuple((s, d) for s, d in self._to_lobby_pairs if s > lobby)
+        self._interfloor_pairs = tuple(
+            (s, d) for s, d in self._all_pairs if s != lobby and d != lobby
         )
 
     @property
@@ -136,46 +133,41 @@ class RequestGenerator:
         Output:
             list[Request]: Sorted list of contract-valid Request objects.
         """
-        if count < MIN_REQUEST_COUNT:
+        if not is_strict_int(count) or count < MIN_REQUEST_COUNT:
             raise ValueError(
-                f"Request count must be >= {MIN_REQUEST_COUNT}, got {count}."
+                f"Request count must be a strict integer >= {MIN_REQUEST_COUNT}, got {count!r}."
             )
-        if not math.isfinite(duration_s) or duration_s < MIN_VALID_TIME_S:
+        if (
+            isinstance(duration_s, bool)
+            or not isinstance(duration_s, (int, float))
+            or not math.isfinite(duration_s)
+            or duration_s < MIN_VALID_TIME_S
+        ):
             raise ValueError(
                 f"Simulation duration_s must be finite and >= {MIN_VALID_TIME_S}, got {duration_s}."
             )
 
         rng = random.Random(self._seed)
-        raw_events: list[tuple[float, int, int]] = []
-        for _ in range(count):
-            time_s = round(
-                sample_arrival_time(rng, duration_s, profile),
-                CSV_TIME_DECIMAL_PLACES,
+        raw_events = sorted(
+            (
+                round(sample_arrival_time(rng, duration_s, profile), CSV_TIME_DECIMAL_PLACES),
+                *sample_trip_pair(
+                    rng=rng,
+                    all_pairs=self._all_pairs,
+                    from_lobby_pairs=self._from_lobby_pairs,
+                    to_lobby_pairs=self._to_lobby_pairs,
+                    interfloor_pairs=self._interfloor_pairs,
+                    profile=profile,
+                    building_type=self._building_type,
+                    up_from_lobby_pairs=self._up_from_lobby_pairs,
+                    down_to_lobby_pairs=self._down_to_lobby_pairs,
+                ),
             )
-            src, dst = sample_trip_pair(
-                rng=rng,
-                all_pairs=self._all_pairs,
-                from_lobby_pairs=self._from_lobby_pairs,
-                to_lobby_pairs=self._to_lobby_pairs,
-                interfloor_pairs=self._interfloor_pairs,
-                profile=profile,
-                building_type=self._building_type,
-            )
-            raw_events.append((time_s, src, dst))
-
-        # Sort chronologically before assigning R1..Rn, then sort by (time_s, request_id)
-        # to strictly satisfy Section 11 lexicographical tie-breaking on equal timestamps.
-        raw_events.sort()
+            for _ in range(count)
+        )
         requests = [
-            Request(
-                request_id=f"{REQUEST_ID_PREFIX}{idx}",
-                time_s=time_s,
-                src=src,
-                dst=dst,
-            )
-            for idx, (time_s, src, dst) in enumerate(
-                raw_events, start=FIRST_REQUEST_INDEX
-            )
+            Request(request_id=f"{REQUEST_ID_PREFIX}{idx}", time_s=time_s, src=src, dst=dst)
+            for idx, (time_s, src, dst) in enumerate(raw_events, start=FIRST_REQUEST_INDEX)
         ]
         requests.sort(key=lambda req: (req.time_s, req.request_id))
         return requests
@@ -200,7 +192,11 @@ class RequestGenerator:
         )
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("w", encoding=CSV_ENCODING, newline=CSV_NEWLINE) as csv_file:
-            writer = csv.writer(csv_file, delimiter=CSV_DELIMITER)
+            writer = csv.writer(
+                csv_file,
+                delimiter=CSV_DELIMITER,
+                lineterminator=CSV_LINE_TERMINATOR,
+            )
             writer.writerow(REQUESTS_CSV_HEADERS)
             for req in ordered:
                 writer.writerow(req.to_csv_row())
