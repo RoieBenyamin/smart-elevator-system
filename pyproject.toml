@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "smart-elevator-system"
-version = "1.0.0"
+version = "1.1.0"
 description = "End-to-End Smart Elevator Allocation System (Simulator, Destination Dispatch Optimization, Web GUI, and ESP32 Hardware Integration)"
 readme = "README.md"
 requires-python = ">=3.11"

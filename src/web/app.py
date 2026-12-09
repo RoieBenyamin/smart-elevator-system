@@ -210,9 +210,10 @@ class _WebAPIController:
             raise HTTPException(
                 status_code=HTTP_STATUS_UNPROCESSABLE, detail=str(exc)
             ) from exc
+        safe_filename = Path(file.filename).name if file.filename else "config.json"
         return {
             "valid": True,
-            "filename": file.filename,
+            "filename": safe_filename,
             "config": config.to_dict(),
             "building_name": config.building.name,
             "elevator_count": len(config.building.elevators),

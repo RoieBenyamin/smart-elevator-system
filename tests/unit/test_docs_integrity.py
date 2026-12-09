@@ -1,5 +1,6 @@
 """Documentation integrity tests for design, optimization, HLD, LLD, and testing docs."""
 
+import ast
 import re
 from pathlib import Path
 from typing import Final
@@ -238,3 +239,60 @@ def test_docs_contain_no_stale_esp32_c6_references() -> None:
         assert "esp32-c6" not in lower and "esp32c6" not in lower, (
             f"Stale ESP32-C6 reference found in {md_path.relative_to(PROJECT_ROOT)}"
         )
+
+
+@pytest.mark.unit
+def test_lld_class_diagrams_match_real_python_classes_and_methods() -> None:
+    """
+    Cross-check every class and method declared inside docs/LLD.md Mermaid
+    classDiagram blocks against the real AST of src/ (including inheritance).
+
+    Input:
+        None.
+    Output:
+        None: Raises AssertionError if any documented class or method drifts from code.
+    """
+    class_methods: dict[str, set[str]] = {}
+    class_bases: dict[str, list[str]] = {}
+    for py_path in (PROJECT_ROOT / "src").rglob("*.py"):
+        tree = ast.parse(py_path.read_text(encoding=CSV_ENCODING), filename=str(py_path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ClassDef):
+                class_methods[node.name] = {
+                    item.name
+                    for item in node.body
+                    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+                }
+                class_bases[node.name] = [
+                    base.id for base in node.bases if isinstance(base, ast.Name)
+                ]
+
+    def resolve_methods(cls_name: str) -> set[str]:
+        """
+        Collect methods declared on cls_name and its in-repo base classes.
+
+        Input:
+            cls_name (str): Class name to inspect.
+        Output:
+            set[str]: Complete set of declared and inherited method names.
+        """
+        resolved: set[str] = set(class_methods.get(cls_name, set()))
+        for base_name in class_bases.get(cls_name, []):
+            resolved |= resolve_methods(base_name)
+        return resolved
+
+    lld_text = _read_doc("LLD.md")
+    for cls_name, body in re.findall(
+        r"class\s+([A-Za-z0-9_]+)\s*\{(.*?)\}", lld_text, re.DOTALL
+    ):
+        assert cls_name in class_methods, (
+            f"LLD.md documents missing class '{cls_name}'"
+        )
+        available = resolve_methods(cls_name)
+        for line in body.splitlines():
+            match = re.match(r"\s*[+\-#]([A-Za-z0-9_]+)\s*\(", line)
+            if match:
+                method_name = match.group(1)
+                assert method_name in available, (
+                    f"LLD.md documents missing method '{cls_name}.{method_name}'"
+                )
